@@ -285,6 +285,8 @@ export const register: Register = on => {
     }
     const saved = await $.store.get('scene')
     if (typeof saved === 'string' && (saved === OFF || find(saved))) chosen = saved
+    restart()
+    $.ui.invalidate('ui.render')
 
     await $.command.register({
       name: 'scene',
@@ -292,7 +294,11 @@ export const register: Register = on => {
     })
     $.clock.every(TICK_MS, async () => {
       const r = activeRecipe()
-      if (!r || columns === 0 || builtFor !== `${r.name}:${columns}x${rows}`) return
+      if (!r || columns === 0) return
+      if (builtFor !== `${r.name}:${columns}x${rows}`) {
+        $.ui.invalidate('ui.render')
+        return
+      }
       step(r)
       await $.ui.blit({ requestId: SITE, key: RASTER_KEY, columns, rows, cells: frame(r) }).catch(() => undefined)
     })
