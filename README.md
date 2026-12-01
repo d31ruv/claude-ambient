@@ -4,6 +4,8 @@ Animated backgrounds for the **Claude Code** terminal: matrix rain, cherry-bloss
 
 It is a small **official-API mod** (one TypeScript file, no dependencies). It is not a fork or a wrapper, so you keep using the real `claude` with all your settings, hooks and plugins.
 
+![Matrix rain falling behind a Claude Code session](docs/matrix.png)
+
 ```
 /scene                                    open the scene picker
 /scene sakura                             switch to a scene
@@ -42,6 +44,13 @@ claude plugin install ambient-scenes --marketplace d31ruv/claude-ambient
 | `stars` | A night sky of points fading in and out |
 | `embers` | Warm sparks rising and swaying from below |
 
+| | |
+|---|---|
+| ![sakura](docs/sakura.png) | ![snow](docs/snow.png) |
+| `sakura` | `snow` |
+| ![stars](docs/stars.png) | ![embers](docs/embers.png) |
+| `stars` | `embers` |
+
 ### Make your own
 
 ```
@@ -52,11 +61,15 @@ claude plugin install ambient-scenes --marketplace d31ruv/claude-ambient
 
 Claude (Haiku) turns your words into a small recipe: the characters, a palette and one of five motions (`rain`, `fall`, `rise`, `drift`, `twinkle`), plus density, speed, sway and wind. The recipe is saved, switched on and added to the picker. Up to 40 of your scenes are kept across sessions. `/scene delete <name>` removes one.
 
+![A scene designed from "neon cyberpunk thunderstorm"](docs/neon-thunderstorm.png)
+
 Each design is one short Haiku call, which counts toward your session's usage like any other request.
 
 ## The picker
 
 `/scene` on its own opens a list of every scene. Use the arrows to move (each scene previews as you go), Enter to choose, and Esc to cancel and go back to the scene you had. Your choice is remembered for the next session.
+
+![The scene picker, with the current scene still animating behind it](docs/picker.png)
 
 ## How it works
 
