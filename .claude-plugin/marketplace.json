@@ -1,0 +1,15 @@
+{
+  "name": "ambient-scenes",
+  "owner": {
+    "name": "d31ruv",
+    "url": "https://github.com/d31ruv"
+  },
+  "plugins": [
+    {
+      "name": "ambient-scenes",
+      "source": "./",
+      "description": "Animated ambient backgrounds behind Claude Code's fullscreen terminal"
+    }
+  ],
+  "description": "Animated ambient backgrounds for the Claude Code fullscreen terminal"
+}
