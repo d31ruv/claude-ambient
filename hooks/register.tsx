@@ -17,6 +17,7 @@ type Stream = { y: number; speed: number; length: number; color: number; glyphs:
 type Particle = { x: number; y: number; vx: number; vy: number; phase: number; sway: number; glyph: number; color: number }
 
 const OFF = 'off'
+const DEFAULT_SCENE = 'embers'
 const PICKER = 'scene-picker'
 const SITE = 'site:underlay'
 const RASTER_KEY = 'scene'
@@ -57,7 +58,7 @@ head is the bright leading glyph of a rain stream; other motions ignore it.
 Glyphs: only ASCII, Latin-1, Greek, arrows, math symbols, box drawing, blocks, braille, geometric shapes, dingbats such as ✿ ❀ ✦ ✧ ❄ ★ ☆ · • ∗ ⋆, or half-width katakana. Never emoji, never wide CJK characters.
 It sits behind text, so keep it subtle: density mostly under 0.6, colors that read on a dark terminal.`
 
-let chosen = 'matrix'
+let chosen = DEFAULT_SCENE
 let preview: string | undefined
 let custom: Recipe[] = []
 let columns = 0
@@ -73,7 +74,7 @@ const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n
 const all = () => [...BUILT_IN, ...custom]
 const find = (name: string) => all().find(r => r.name === name)
 const activeName = () => preview ?? chosen
-const activeRecipe = () => (activeName() === OFF ? undefined : (find(activeName()) ?? BUILT_IN[0]))
+const activeRecipe = () => (activeName() === OFF ? undefined : (find(activeName()) ?? find(DEFAULT_SCENE)))
 const pace = (r: Recipe) => 0.3 + 1.4 * r.speed
 
 function scale(color: number, f: number): number {
@@ -327,7 +328,7 @@ export const register: Register = on => {
       if (!custom.some(r => r.name === name)) return { text: `No scene named "${name}".` }
       custom = custom.filter(r => r.name !== name)
       await $.store.set('custom', custom)
-      if (chosen === name) await choose($, 'matrix')
+      if (chosen === name) await choose($, DEFAULT_SCENE)
       else $.ui.invalidate('ui.render')
       return { text: `Deleted scene "${name}".` }
     }
