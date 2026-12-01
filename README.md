@@ -44,6 +44,8 @@ claude plugin install ambient-scenes --marketplace d31ruv/claude-ambient
 | `stars` | A night sky of points fading in and out |
 | `embers` | Warm sparks rising and swaying from below |
 
+New installs start on `embers`, the calmest scene. Your pick is remembered from then on.
+
 | | |
 |---|---|
 | ![sakura](docs/sakura.png) | ![snow](docs/snow.png) |
