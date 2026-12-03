@@ -26,11 +26,14 @@ const SITE = 'site:underlay'
 const RASTER_KEY = 'scene'
 const DEFAULT_COLOR = 0x01000000
 const SPACE = 0x20
-const TICK_MS = 110
-const MOTION = TICK_MS / 80
+const TICK_MS = 66
+const BASE_FRAME_MS = 80
 const TYPING_PAUSE_MS = 800
-const MAX_DENSITY = 0.5
-const MAX_SPEED = 0.7
+const FPS_STEPS = [6, 9, 12, 15]
+const DENSITY_STEPS = [0.3, 0.5, 0.75, 1]
+const SPEED_STEPS = [0.5, 0.7, 0.85, 1]
+const PAINTED_STEPS = [0.04, 0.08, 0.12, 0.16]
+const DEFAULT_PERF = { fps: 9, density: 0.5, speed: 0.7, painted: 0.08 }
 const MAX_PARTICLES = 120
 const MAX_RAIN_SHARE = 1 / 3
 const MAX_TRAIL = 20
@@ -86,6 +89,11 @@ let builtFor = ''
 let streams: (Stream | null)[] = []
 let particles: Particle[] = []
 let ticks = 0
+let wobble = 0
+let frameScale = 110 / BASE_FRAME_MS
+let lastFrame = 0
+let perf = { ...DEFAULT_PERF }
+let showAdvanced = false
 let lastEdit = 0
 let buffer = new Uint32Array(0)
 let blank = new Uint32Array(0)
@@ -97,8 +105,11 @@ const all = () => [...BUILT_IN, ...custom]
 const find = (name: string) => all().find(r => r.name === name)
 const activeName = () => preview ?? chosen
 const activeRecipe = () => (activeName() === OFF ? undefined : (find(activeName()) ?? find(DEFAULT_SCENE)))
-const pace = (r: Recipe) => (0.3 + 1.4 * Math.min(r.speed, MAX_SPEED)) * MOTION
-const density = (r: Recipe) => Math.min(r.density, MAX_DENSITY)
+const pace = (r: Recipe) => 0.3 + 1.4 * Math.min(r.speed, perf.speed)
+const density = (r: Recipe) => Math.min(r.density, perf.density)
+const densityRatio = () => perf.density / DEFAULT_PERF.density
+const rainShare = () => Math.min(0.66, MAX_RAIN_SHARE * densityRatio())
+const particleCap = () => Math.round(MAX_PARTICLES * densityRatio())
 
 function scale(color: number, f: number): number {
   const k = clamp(f, 0, 1)
@@ -140,25 +151,26 @@ function build(r: Recipe, width: number, height: number) {
   columns = width
   rows = height
   builtFor = `${r.name}:${width}x${height}`
-  streams = r.motion === 'rain' ? Array.from({ length: columns }, () => (Math.random() < Math.min(MAX_RAIN_SHARE, 0.1 + 0.45 * density(r)) ? newStream(r, false) : null)) : []
-  const count = r.motion === 'rain' ? 0 : clamp(Math.round(columns * rows * (0.002 + 0.012 * density(r))), 4, MAX_PARTICLES)
+  streams = r.motion === 'rain' ? Array.from({ length: columns }, () => (Math.random() < Math.min(rainShare(), 0.1 + 0.45 * density(r)) ? newStream(r, false) : null)) : []
+  const count = r.motion === 'rain' ? 0 : clamp(Math.round(columns * rows * (0.002 + 0.012 * density(r))), 4, particleCap())
   particles = Array.from({ length: count }, () => newParticle(r, true))
 }
 
 function step(r: Recipe) {
   ticks++
+  wobble += 0.07 * frameScale
   if (r.motion === 'rain') {
     let active = streams.reduce((n, s) => (s ? n + 1 : n), 0)
     for (let x = 0; x < columns; x++) {
       const s = streams[x]
       if (!s) {
-        if (active < columns * MAX_RAIN_SHARE && Math.random() < 0.002 + 0.006 * density(r)) {
+        if (active < columns * rainShare() && Math.random() < 0.002 + 0.006 * density(r)) {
           streams[x] = newStream(r, true)
           active++
         }
         continue
       }
-      s.y += s.speed
+      s.y += s.speed * frameScale
       if (Math.random() < 0.08) s.glyphs[Math.floor(Math.random() * rows)] = pick(r.glyphs)
       if (s.y - s.length > rows) streams[x] = Math.random() < 0.6 ? newStream(r, true) : null
     }
@@ -168,12 +180,12 @@ function step(r: Recipe) {
     const p = particles[i]
     if (!p) continue
     if (r.motion === 'twinkle') {
-      p.phase += 0.08 * pace(r)
+      p.phase += 0.08 * pace(r) * frameScale
       if (Math.random() < 0.004) particles[i] = newParticle(r, true)
       continue
     }
-    p.x += p.vx
-    p.y += p.vy
+    p.x += p.vx * frameScale
+    p.y += p.vy * frameScale
     const gone = p.x < -3 || p.x > columns + 3 || (r.motion === 'rise' ? p.y < -1 : p.y >= rows) || (r.motion === 'drift' && (p.y < -1 || p.y >= rows))
     if (gone) particles[i] = newParticle(r, r.motion === 'drift')
   }
@@ -191,7 +203,7 @@ function frame(r: Recipe): string {
   }
   const words = buffer
   words.set(blank)
-  const limit = Math.min(MAX_PAINTED, Math.floor(columns * rows * MAX_PAINTED_SHARE))
+  const limit = Math.min(Math.round(MAX_PAINTED * (perf.painted / DEFAULT_PERF.painted)), Math.floor(columns * rows * perf.painted))
   let painted = 0
   const put = (x: number, y: number, glyph: number, color: number) => {
     if (x < 0 || y < 0 || x >= columns || y >= rows || painted >= limit) return
@@ -219,7 +231,7 @@ function frame(r: Recipe): string {
         if (bright > 0.35) put(Math.round(p.x), Math.floor(p.y), p.glyph, scale(p.color, bright))
         continue
       }
-      put(Math.round(p.x + Math.sin(p.phase + ticks * 0.07 * MOTION) * p.sway), Math.floor(p.y), p.glyph, p.color)
+      put(Math.round(p.x + Math.sin(p.phase + wobble) * p.sway), Math.floor(p.y), p.glyph, p.color)
     }
   }
 
@@ -279,8 +291,8 @@ function toRecipe(raw: unknown, taken: Set<string>): Recipe | string {
     glyphs,
     colors,
     head: hex(r.head) ?? 0xffffff,
-    density: clamp(num(r.density, 0.4), 0.05, MAX_DENSITY),
-    speed: clamp(num(r.speed, 0.4), 0, MAX_SPEED),
+    density: clamp(num(r.density, 0.4), 0.05, 1),
+    speed: clamp(num(r.speed, 0.4), 0, 1),
     sway: clamp(num(r.sway, 0.3), 0, 1),
     wind: clamp(num(r.wind, 0), -1, 1),
   }
@@ -445,6 +457,22 @@ async function act($: EngineInterface, label: string, work: () => Promise<string
   }
 }
 
+const isHeavier = (key: keyof typeof DEFAULT_PERF) => perf[key] > DEFAULT_PERF[key] + 1e-9
+const anyHeavier = () => (Object.keys(DEFAULT_PERF) as (keyof typeof DEFAULT_PERF)[]).some(isHeavier)
+const nextStep = (steps: number[], value: number) => steps[(steps.findIndex(v => Math.abs(v - value) < 1e-9) + 1) % steps.length] ?? steps[0] ?? value
+const snapTo = (steps: number[], value: unknown, fallback: number) =>
+  typeof value === 'number' ? steps.reduce((a, b) => (Math.abs(b - value) < Math.abs(a - value) ? b : a)) : fallback
+const describePerf = () =>
+  `Limits: ${perf.fps} fps, density ${perf.density}, speed ${perf.speed}, painted ${percent(perf.painted)} of the window${anyHeavier() ? ' (above the defaults: Terminal will work harder)' : ' (defaults)'}.`
+
+async function setPerf($: EngineInterface, change: Partial<typeof DEFAULT_PERF>): Promise<string> {
+  perf = { ...perf, ...change }
+  await $.store.set('perf', perf)
+  restart()
+  $.ui.invalidate('ui.render')
+  return describePerf()
+}
+
 const cycleModel = ($: EngineInterface) => setModel($, MODELS[(MODELS.indexOf(designModel) + 1) % MODELS.length])
 
 async function setModel($: EngineInterface, wanted: string | undefined): Promise<string> {
@@ -477,6 +505,16 @@ export const register: Register = on => {
         if ((color === 'black' || color === 'white') && typeof opacity === 'number') dim = nearestStep(opacity)
       }
     }
+    const savedPerf = await $.store.get('perf')
+    if (savedPerf && typeof savedPerf === 'object') {
+      const raw = savedPerf as Record<string, unknown>
+      perf = {
+        fps: snapTo(FPS_STEPS, raw.fps, DEFAULT_PERF.fps),
+        density: snapTo(DENSITY_STEPS, raw.density, DEFAULT_PERF.density),
+        speed: snapTo(SPEED_STEPS, raw.speed, DEFAULT_PERF.speed),
+        painted: snapTo(PAINTED_STEPS, raw.painted, DEFAULT_PERF.painted),
+      }
+    }
     const savedPause = await $.store.get('pauseOnType')
     if (typeof savedPause === 'boolean') pauseOnType = savedPause
     const savedModel = await $.store.get('model')
@@ -493,11 +531,15 @@ export const register: Register = on => {
     $.clock.every(TICK_MS, async () => {
       const r = activeRecipe()
       if (!r || columns === 0) return
-      if (pauseOnType && Date.now() - lastEdit < TYPING_PAUSE_MS) return
+      const now = Date.now()
+      if (pauseOnType && now - lastEdit < TYPING_PAUSE_MS) return
       if (builtFor !== `${r.name}:${columns}x${rows}`) {
         $.ui.invalidate('ui.render')
         return
       }
+      if (lastFrame && now - lastFrame < 1000 / perf.fps - 8) return
+      frameScale = lastFrame ? Math.min(3, (now - lastFrame) / BASE_FRAME_MS) : 110 / BASE_FRAME_MS
+      lastFrame = now
       step(r)
       await $.ui.blit({ requestId: SITE, key: RASTER_KEY, columns, rows, cells: frame(r) }).catch(() => undefined)
     })
@@ -515,7 +557,7 @@ export const register: Register = on => {
     const lower = arg.toLowerCase()
 
     if (!arg) {
-      const opened = await $.ui.open({ id: PICKER, title: 'Scenes', focus: true, closeOnEscape: true, rows: Math.min(all().length + 24, 42) })
+      const opened = await $.ui.open({ id: PICKER, title: 'Scenes', focus: true, closeOnEscape: true, rows: Math.min(all().length + (showAdvanced ? 36 : 26), 52) })
       return { text: opened.isPlaced ? 'Scene menu open: arrows move and preview, Enter chooses or changes, Esc closes.' : 'The scene picker could not open here.' }
     }
 
@@ -526,6 +568,12 @@ export const register: Register = on => {
 
     const overlayCommandMatch = /^overlay(?:\s+(\S+))?(?:\s+(\S+))?$/i.exec(arg)
     if (overlayCommandMatch) return { text: await overlayCommand($, overlayCommandMatch[1], overlayCommandMatch[2]) }
+
+    const perfMatch = /^(?:perf|limits|advanced)(?:\s+(\S+))?$/i.exec(arg)
+    if (perfMatch) {
+      if (perfMatch[1]?.toLowerCase() === 'reset') return { text: await setPerf($, { ...DEFAULT_PERF }) }
+      return { text: `${describePerf()} Change them in /scene > Settings > Advanced, or /scene perf reset.` }
+    }
 
     const pauseMatch = /^pause(?:\s+(\S+))?$/i.exec(arg)
     if (pauseMatch) return { text: await pauseCommand($, pauseMatch[1]) }
@@ -641,6 +689,53 @@ export const register: Register = on => {
           </Button>
           <Text dimColor>{'  Haiku / Sonnet / Opus'}</Text>
         </Box>
+        <Box flexDirection="row">
+          <Text>{'Advanced            '}</Text>
+          <Button
+            key="advanced:toggle"
+            onPress={() => {
+              showAdvanced = !showAdvanced
+              $.ui.invalidate('ui.render')
+            }}
+          >
+            {showAdvanced ? 'Hide' : 'Show'}
+          </Button>
+          <Text dimColor>{anyHeavier() ? '  ⚠ limits raised' : '  performance limits'}</Text>
+        </Box>
+        {showAdvanced ? (
+          <Box flexDirection="column">
+            <Text>{' '}</Text>
+            <Text bold>Advanced: performance limits</Text>
+            {(
+              [
+                ['fps', 'Frame rate      ', FPS_STEPS, (v: number) => `${v} fps`, '6 / 9 / 12 / 15 fps'],
+                ['density', 'Density limit   ', DENSITY_STEPS, (v: number) => String(v), '0.3 / 0.5 / 0.75 / 1'],
+                ['speed', 'Speed limit     ', SPEED_STEPS, (v: number) => String(v), '0.5 / 0.7 / 0.85 / 1'],
+                ['painted', 'Painted cells   ', PAINTED_STEPS, (v: number) => percent(v), '4 / 8 / 12 / 16% of the window'],
+              ] as const
+            ).map(([key, label, steps, show, range]) => (
+              <Box key={`row:${key}`} flexDirection="row">
+                <Text>{label}</Text>
+                <Button key={`perf:${key}`} onPress={() => act($, '', () => setPerf($, { [key]: nextStep([...steps], perf[key]) }))}>
+                  {`${show(perf[key])}${isHeavier(key) ? ' ⚠' : ''}`}
+                </Button>
+                <Text dimColor>{`  ${range}  (default ${show(DEFAULT_PERF[key])})`}</Text>
+              </Box>
+            ))}
+            <Button key="perf:reset" onPress={() => act($, '', () => setPerf($, { ...DEFAULT_PERF }))}>
+              Reset to defaults
+            </Button>
+            {anyHeavier() ? (
+              <Text>
+                {
+                  '⚠ Above the default limits. Each step up makes Terminal redraw more of the window every second, which can make typing, scrolling and other apps lag, most in Terminal.app, on battery, or with several Claude windows animating at once. With the old 12 fps full-window matrix we measured Terminal.app at about 53% CPU. Keep Pause while typing on, and use Reset to defaults if input feels slow.'
+                }
+              </Text>
+            ) : (
+              <Text dimColor>{'The defaults keep Terminal light. Lower values are lighter still; higher ones cost Terminal more work.'}</Text>
+            )}
+          </Box>
+        ) : null}
         <Text>{' '}</Text>
         {busy ? <Text>{busy}</Text> : notice ? <Text dimColor>{notice}</Text> : null}
         <Text dimColor>{'↑↓ move and preview · Enter choose or change · Esc close'}</Text>

@@ -213,20 +213,63 @@ test('typing in the prompt passes through untouched', async ($, on) => {
   expect(result).toEqual({ text: 'hello', cursor: 5 })
 })
 
-test('hard caps hold for any scene: density, speed and painted cells per frame', async ($, on) => {
+test('default limits hold for any scene, and raised limits are still bounded', async ($, on) => {
   const { store } = engine(on, [{ name: 'downpour', about: 'Everything at once', motion: 'rain', glyphs: '|/', colors: ['#88ccff'], head: '#ffffff', density: 1, speed: 1, sway: 0, wind: 0 }])
+  on('ui.open', () => ({ value: { isPlaced: true } }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await scene($, 'the heaviest storm possible')
 
   const saved = (store.get('custom') as { density: number; speed: number }[])[0]
-  expect(saved?.density).toBe(0.5)
-  expect(saved?.speed).toBe(0.7)
+  expect(saved?.density).toBe(1)
+  expect(saved?.speed).toBe(1)
 
-  const ui = await $.ui.mount(UNDERLAY)
-  const raster = await ui.find({ type: 'Raster' })
-  const painted = paintedColors(String((raster?.props as { cells?: string })?.cells ?? ''))
-  expect(painted.length).toBeGreaterThan(0)
-  expect(painted.length).toBeLessThanOrEqual(Math.floor(60 * 20 * 0.08))
+  const paintedNow = async () => {
+    const ui = await $.ui.mount(UNDERLAY)
+    const raster = await ui.find({ type: 'Raster' })
+    const count = paintedColors(String((raster?.props as { cells?: string })?.cells ?? '')).length
+    await ui.unmount()
+    return count
+  }
+  const atDefaults = await paintedNow()
+  expect(atDefaults).toBeGreaterThan(0)
+  expect(atDefaults).toBeLessThanOrEqual(Math.floor(60 * 20 * 0.08))
+
+  const menu = await $.ui.mount(PICKER)
+  await press($, 'advanced:toggle')
+  await press($, 'perf:painted')
+  await press($, 'perf:painted')
+  await press($, 'perf:density')
+  await press($, 'perf:density')
+  await menu.unmount()
+  expect(store.get('perf')).toEqual({ fps: 9, density: 1, speed: 0.7, painted: 0.16 })
+  expect(await paintedNow()).toBeLessThanOrEqual(Math.floor(60 * 20 * 0.16))
+})
+
+test('the advanced section shows the limits, warns above defaults and resets', async ($, on) => {
+  const { store } = engine(on, [])
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount(PICKER)
+
+  expect(await ui.find({ type: 'Text', text: /Advanced: performance limits/ })).toBeFalsy()
+  await press($, 'advanced:toggle')
+  expect(await ui.find({ type: 'Text', text: /Advanced: performance limits/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /Above the default limits/ })).toBeFalsy()
+  expect(await scene($, 'perf')).toContain('(defaults)')
+
+  await press($, 'perf:fps')
+  expect(store.get('perf')).toEqual({ fps: 12, density: 0.5, speed: 0.7, painted: 0.08 })
+  expect(await ui.find({ type: 'Text', text: /Above the default limits/ })).toBeTruthy()
+  expect(await scene($, 'perf')).toContain('Terminal will work harder')
+
+  await press($, 'perf:speed')
+  await press($, 'perf:reset')
+  expect(store.get('perf')).toEqual({ fps: 9, density: 0.5, speed: 0.7, painted: 0.08 })
+  expect(await ui.find({ type: 'Text', text: /Above the default limits/ })).toBeFalsy()
+
+  await press($, 'perf:fps')
+  expect(await scene($, 'perf reset')).toContain('(defaults)')
+  expect(store.get('perf')).toEqual({ fps: 9, density: 0.5, speed: 0.7, painted: 0.08 })
   await ui.unmount()
 })
 
