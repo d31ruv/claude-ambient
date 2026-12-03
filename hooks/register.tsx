@@ -293,6 +293,7 @@ function restart() {
 async function choose($: EngineInterface, name: string) {
   chosen = name
   preview = undefined
+  armedDelete = ''
   restart()
   await $.store.set('scene', name)
   $.ui.invalidate('ui.render')
@@ -555,7 +556,7 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: PICKER }, async ($, e) => {
     const { Box, Text, Button, Input } = $.ui.resolve(e)
     const items = [...all().map(r => ({ name: r.name, about: r.about })), { name: OFF, about: 'No background' }]
-    const target = activeName()
+    const target = chosen
     const isScene = target !== OFF && find(target) !== undefined
     const own = isScene && !isBuiltIn(target)
     const submit = (label: string, work: (value: string) => Promise<string>) => (value: string) => {
@@ -577,7 +578,7 @@ export const register: Register = on => {
         <Text>{' '}</Text>
         {isScene ? (
           <Box flexDirection="column">
-            <Text bold>{target}</Text>
+            <Text bold>{`Active scene: ${target}`}</Text>
             <Input
               key={`edit:${rev}`}
               label="Edit     "
@@ -607,7 +608,7 @@ export const register: Register = on => {
             ) : null}
           </Box>
         ) : (
-          <Text dimColor>Arrow onto a scene to edit, rename or delete it.</Text>
+          <Text dimColor>Choose a scene above (Enter) to edit, rename or delete it.</Text>
         )}
         <Text>{' '}</Text>
         <Text bold>New scene</Text>
@@ -650,14 +651,12 @@ export const register: Register = on => {
   on('ui.focus', async ($, e, next) => {
     const result = await next(e)
     if (e.requestId === PICKER && e.element) {
-      if (e.element.startsWith('pick:')) {
-        const name = e.element.slice('pick:'.length)
-        if (name !== preview) {
-          preview = name
-          armedDelete = ''
-          restart()
-          $.ui.invalidate('ui.render')
-        }
+      const name = e.element.startsWith('pick:') ? e.element.slice('pick:'.length) : undefined
+      const previewing = name === undefined || name === chosen ? undefined : name
+      if (previewing !== preview) {
+        preview = previewing
+        restart()
+        $.ui.invalidate('ui.render')
       }
       void $.ui.scroll({ in: PICKER, to: { key: e.element } }).catch(() => undefined)
     }

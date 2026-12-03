@@ -229,3 +229,23 @@ test('hard caps hold for any scene: density, speed and painted cells per frame',
   expect(painted.length).toBeLessThanOrEqual(Math.floor(60 * 20 * 0.08))
   await ui.unmount()
 })
+
+test('edit in the menu always targets the active scene, not one previewed on the way', async ($, on) => {
+  const { store, asked } = engine(on, [{ ...FIREFLIES, name: 'stars', about: 'Warmer stars' }])
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.focus', { plugin: '*' }, () => ({}))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await scene($, 'stars')
+  const ui = await $.ui.mount(PICKER)
+
+  const focus = (element: string) => $.ui.focus({ component: 'Pane', requestId: 'scene-picker', plugin: 'ambient-scenes', element, origin: { kind: 'person' } })
+  await focus('pick:matrix')
+  await focus('edit:0')
+  expect(await ui.find({ type: 'Text', text: /Active scene: stars/ })).toBeTruthy()
+
+  await $.ui.input({ plugin: 'ambient-scenes', key: 'edit:0', text: 'warmer' })
+  await settle()
+  expect(asked[0]?.prompt).toContain('"name":"stars"')
+  expect((store.get('custom') as { name: string }[]).map(r => r.name)).toEqual(['stars-2'])
+  await ui.unmount()
+})
