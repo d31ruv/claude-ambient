@@ -109,7 +109,7 @@ Default limits keep every scene light, whatever a design asks for: about 9 frame
 
 You can change them in the menu under **Settings > Advanced**: frame rate (6, 9, 12, 15 fps), density limit (0.3, 0.5, 0.75, 1), speed limit (0.5, 0.7, 0.85, 1) and painted cells (4, 8, 12, 16% of the window), plus **Reset to defaults**. `/scene perf` shows the current limits and `/scene perf reset` restores them.
 
-> **Warning:** raising any limit above its default makes Terminal redraw more of the window every second, which can make typing, scrolling and other apps lag, most in Terminal.app, on battery, or with several Claude windows animating at once. With the old 12 fps full-window matrix we measured Terminal.app at about 53% CPU. Keep **Pause while typing** on, and reset to the defaults if input feels slow.
+> **Warning:** raising any limit above its default makes Terminal redraw more of the window every second, which can make typing, scrolling and other apps lag, most in Terminal.app, on battery, or with several Claude windows animating at once. Keep **Pause while typing** on, and reset to the defaults if input feels slow.
 
 Safety:
 
