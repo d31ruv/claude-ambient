@@ -30,7 +30,9 @@ const SITE = 'site:underlay'
 const RASTER_KEY = 'scene'
 const DEFAULT_COLOR = 0x01000000
 const SPACE = 0x20
-const TICK_MS = 80
+const TICK_MS = 110
+const MOTION = TICK_MS / 80
+const TYPING_PAUSE_MS = 800
 const MAX_CUSTOM = 40
 const MOTIONS: Motion[] = ['rain', 'fall', 'rise', 'drift', 'twinkle']
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
@@ -39,7 +41,7 @@ const range = (from: number, to: number) => Array.from({ length: to - from + 1 }
 const codes = (text: string) => Array.from(text, c => c.codePointAt(0) ?? SPACE)
 
 const BUILT_IN: Recipe[] = [
-  { name: 'matrix', about: 'Phosphor-green katakana rain', motion: 'rain', glyphs: [...range(0xff66, 0xff9d), ...codes('0123456789')], colors: [0x00dc19], head: 0xc8ffc8, density: 0.45, speed: 0.55, sway: 0, wind: 0 },
+  { name: 'matrix', about: 'Phosphor-green katakana rain', motion: 'rain', glyphs: [...range(0xff66, 0xff9d), ...codes('0123456789')], colors: [0x00dc19], head: 0xc8ffc8, density: 0.35, speed: 0.55, sway: 0, wind: 0 },
   { name: 'sakura', about: 'Cherry-blossom petals drifting down', motion: 'fall', glyphs: codes('✿❀✿·'), colors: [0xffb7c5, 0xf8a5c2, 0xe895b0, 0xffd1dc, 0xe8b04a], head: 0, density: 0.35, speed: 0.3, sway: 0.7, wind: 0.25 },
   { name: 'snow', about: 'Quiet winter snowfall', motion: 'fall', glyphs: codes('·•*∗❄'), colors: [0xffffff, 0xdfe9f5, 0xb8c9e0], head: 0, density: 0.5, speed: 0.25, sway: 0.5, wind: -0.1 },
   { name: 'stars', about: 'A twinkling night sky', motion: 'twinkle', glyphs: codes('·✦✧⋆*'), colors: [0xfff6d5, 0xcfd8ff, 0xffffff], head: 0, density: 0.35, speed: 0.4, sway: 0, wind: 0 },
@@ -77,6 +79,9 @@ let builtFor = ''
 let streams: (Stream | null)[] = []
 let particles: Particle[] = []
 let ticks = 0
+let lastEdit = 0
+let buffer = new Uint32Array(0)
+let blank = new Uint32Array(0)
 
 const rand = (min: number, max: number) => min + Math.random() * (max - min)
 const pick = <T,>(list: T[]): T => list[Math.floor(Math.random() * list.length)] as T
@@ -85,7 +90,7 @@ const all = () => [...BUILT_IN, ...custom]
 const find = (name: string) => all().find(r => r.name === name)
 const activeName = () => preview ?? chosen
 const activeRecipe = () => (activeName() === OFF ? undefined : (find(activeName()) ?? find(DEFAULT_SCENE)))
-const pace = (r: Recipe) => 0.3 + 1.4 * r.speed
+const pace = (r: Recipe) => (0.3 + 1.4 * r.speed) * MOTION
 
 function scale(color: number, f: number): number {
   const k = clamp(f, 0, 1)
@@ -164,12 +169,17 @@ function step(r: Recipe) {
 }
 
 function frame(r: Recipe): string {
-  const words = new Uint32Array(columns * rows * 3)
-  for (let i = 0; i < words.length; i += 3) {
-    words[i] = SPACE
-    words[i + 1] = DEFAULT_COLOR
-    words[i + 2] = DEFAULT_COLOR
+  if (buffer.length !== columns * rows * 3) {
+    buffer = new Uint32Array(columns * rows * 3)
+    blank = new Uint32Array(columns * rows * 3)
+    for (let i = 0; i < blank.length; i += 3) {
+      blank[i] = SPACE
+      blank[i + 1] = DEFAULT_COLOR
+      blank[i + 2] = DEFAULT_COLOR
+    }
   }
+  const words = buffer
+  words.set(blank)
   const put = (x: number, y: number, glyph: number, color: number) => {
     if (x < 0 || y < 0 || x >= columns || y >= rows) return
     const i = (y * columns + x) * 3
@@ -195,11 +205,13 @@ function frame(r: Recipe): string {
         if (bright > 0.35) put(Math.round(p.x), Math.floor(p.y), p.glyph, scale(p.color, bright))
         continue
       }
-      put(Math.round(p.x + Math.sin(p.phase + ticks * 0.07) * p.sway), Math.floor(p.y), p.glyph, p.color)
+      put(Math.round(p.x + Math.sin(p.phase + ticks * 0.07 * MOTION) * p.sway), Math.floor(p.y), p.glyph, p.color)
     }
   }
 
-  return base64(new Uint8Array(words.buffer))
+  const bytes = new Uint8Array(words.buffer)
+  const native = (bytes as Uint8Array & { toBase64?: () => string }).toBase64
+  return typeof native === 'function' ? native.call(bytes) : base64(bytes)
 }
 
 function base64(bytes: Uint8Array): string {
@@ -435,6 +447,7 @@ export const register: Register = on => {
     $.clock.every(TICK_MS, async () => {
       const r = activeRecipe()
       if (!r || columns === 0) return
+      if (Date.now() - lastEdit < TYPING_PAUSE_MS) return
       if (builtFor !== `${r.name}:${columns}x${rows}`) {
         $.ui.invalidate('ui.render')
         return
@@ -445,6 +458,11 @@ export const register: Register = on => {
 
     return next(e)
   })
+
+  on('prompt.edit', ($, e, next) => {
+    lastEdit = Date.now()
+    return next(e)
+  }).catch(($, e, next) => next(e))
 
   on('command.run', { command: 'scene' }, async ($, e) => {
     const arg = e.args.trim()

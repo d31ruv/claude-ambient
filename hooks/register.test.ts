@@ -161,3 +161,13 @@ test('black darkens and white lightens every glyph the scene paints', async ($, 
   for (const c of colors) for (const v of channels(c)) expect(v).toBeGreaterThanOrEqual(102)
   await ui.unmount()
 })
+
+test('typing in the prompt passes through untouched', async ($, on) => {
+  engine(on, [])
+  on('prompt.edit', (_, e) => ({ text: e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end), cursor: e.start + e.inputText.length }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const editPrompt = ($.prompt as unknown as { edit: (e: object) => Promise<unknown> }).edit
+  const result = await editPrompt({ origin: { kind: 'composer' }, text: 'hel', cursor: 3, start: 3, end: 3, inputText: 'lo' })
+  expect(result).toEqual({ text: 'hello', cursor: 5 })
+})
