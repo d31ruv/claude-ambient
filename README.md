@@ -92,8 +92,8 @@ Each design or edit is one short model call, which counts toward your session's 
 
 `/scene` on its own opens one menu with everything in it, so you never need to remember a command:
 
-- **Scenes**: every scene, yours included. Arrow through them to preview each live; Enter makes it your scene.
-- **The scene you are on**: **Edit** takes a change in words (a built-in is saved as your own copy), **Rename** gives one of your scenes a new name, and **Delete** removes one of yours after a second press.
+- **Scenes**: every scene, yours included. Arrow through them to preview each live; Enter makes it your active scene (marked ●). Moving on to the rest of the menu returns the background to the active scene.
+- **Active scene**: **Edit** takes a change in words (a built-in is saved as your own copy), **Rename** gives one of your scenes a new name, and **Delete** removes one of yours after a second press.
 - **New scene**: type a vibe and press Enter, and Claude designs it.
 - **Settings**: **Black overlay** (Off, 20, 40, 60, 80%), **Pause while typing** (On or Off) and **Designer model** (Haiku, Sonnet, Opus).
 
