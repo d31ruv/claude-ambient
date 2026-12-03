@@ -171,3 +171,20 @@ test('typing in the prompt passes through untouched', async ($, on) => {
   const result = await editPrompt({ origin: { kind: 'composer' }, text: 'hel', cursor: 3, start: 3, end: 3, inputText: 'lo' })
   expect(result).toEqual({ text: 'hello', cursor: 5 })
 })
+
+test('hard caps hold for any scene: density, speed and painted cells per frame', async ($, on) => {
+  const { store } = engine(on, [{ name: 'downpour', about: 'Everything at once', motion: 'rain', glyphs: '|/', colors: ['#88ccff'], head: '#ffffff', density: 1, speed: 1, sway: 0, wind: 0 }])
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await scene($, 'the heaviest storm possible')
+
+  const saved = (store.get('custom') as { density: number; speed: number }[])[0]
+  expect(saved?.density).toBe(0.5)
+  expect(saved?.speed).toBe(0.7)
+
+  const ui = await $.ui.mount(UNDERLAY)
+  const raster = await ui.find({ type: 'Raster' })
+  const painted = paintedColors(String((raster?.props as { cells?: string })?.cells ?? ''))
+  expect(painted.length).toBeGreaterThan(0)
+  expect(painted.length).toBeLessThanOrEqual(Math.floor(60 * 20 * 0.08))
+  await ui.unmount()
+})

@@ -33,6 +33,13 @@ const SPACE = 0x20
 const TICK_MS = 110
 const MOTION = TICK_MS / 80
 const TYPING_PAUSE_MS = 800
+const MAX_DENSITY = 0.5
+const MAX_SPEED = 0.7
+const MAX_PARTICLES = 120
+const MAX_RAIN_SHARE = 1 / 3
+const MAX_TRAIL = 20
+const MAX_PAINTED_SHARE = 0.08
+const MAX_PAINTED = 1200
 const MAX_CUSTOM = 40
 const MOTIONS: Motion[] = ['rain', 'fall', 'rise', 'drift', 'twinkle']
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
@@ -61,7 +68,7 @@ const isSafe = (cp: number) => !EMOJI.has(cp) && SAFE_RANGES.some(([lo, hi]) => 
 
 const SYSTEM = `You design ambient animated backgrounds drawn with text characters behind a terminal UI.
 Reply with one JSON object only, no prose, no code fence:
-{"name": "1-3 word kebab-case name", "about": "one short line", "motion": "rain|fall|rise|drift|twinkle", "glyphs": "string of 2-12 single-width characters", "colors": ["#rrggbb", ...2-6], "head": "#rrggbb", "density": 0-1, "speed": 0-1, "sway": 0-1, "wind": -1 to 1}
+{"name": "1-3 word kebab-case name", "about": "one short line", "motion": "rain|fall|rise|drift|twinkle", "glyphs": "string of 2-12 single-width characters", "colors": ["#rrggbb", ...2-6], "head": "#rrggbb", "density": 0-0.5, "speed": 0-0.7, "sway": 0-1, "wind": -1 to 1}
 Motions: rain = vertical streams with fading trails (code rain, digital rain, downpour); fall = particles falling (snow, petals, leaves, ash); rise = particles rising (embers, bubbles, sparks); drift = particles floating around (fog, fireflies, dust, plankton); twinkle = fixed points fading in and out (stars, glitter, city lights).
 head is the bright leading glyph of a rain stream; other motions ignore it.
 Glyphs: only ASCII, Latin-1, Greek, arrows, math symbols, box drawing, blocks, braille, geometric shapes, dingbats such as ✿ ❀ ✦ ✧ ❄ ★ ☆ · • ∗ ⋆, or half-width katakana. Never emoji, never wide CJK characters.
@@ -90,7 +97,8 @@ const all = () => [...BUILT_IN, ...custom]
 const find = (name: string) => all().find(r => r.name === name)
 const activeName = () => preview ?? chosen
 const activeRecipe = () => (activeName() === OFF ? undefined : (find(activeName()) ?? find(DEFAULT_SCENE)))
-const pace = (r: Recipe) => (0.3 + 1.4 * r.speed) * MOTION
+const pace = (r: Recipe) => (0.3 + 1.4 * Math.min(r.speed, MAX_SPEED)) * MOTION
+const density = (r: Recipe) => Math.min(r.density, MAX_DENSITY)
 
 function scale(color: number, f: number): number {
   const k = clamp(f, 0, 1)
@@ -110,7 +118,7 @@ function newStream(r: Recipe, fromTop: boolean): Stream {
   return {
     y: fromTop ? -rand(0, rows * 0.5) : rand(-rows, rows),
     speed: rand(0.35, 1.0) * pace(r),
-    length: Math.floor(rand(5, Math.max(8, rows * 0.55))),
+    length: Math.floor(rand(5, clamp(rows * 0.55, 8, MAX_TRAIL))),
     color: pick(r.colors),
     glyphs: Array.from({ length: rows }, () => pick(r.glyphs)),
   }
@@ -133,18 +141,22 @@ function build(r: Recipe, width: number, height: number) {
   columns = width
   rows = height
   builtFor = `${r.name}:${width}x${height}`
-  streams = r.motion === 'rain' ? Array.from({ length: columns }, () => (Math.random() < 0.1 + 0.45 * r.density ? newStream(r, false) : null)) : []
-  const count = r.motion === 'rain' ? 0 : clamp(Math.round(columns * rows * (0.002 + 0.012 * r.density)), 4, 180)
+  streams = r.motion === 'rain' ? Array.from({ length: columns }, () => (Math.random() < Math.min(MAX_RAIN_SHARE, 0.1 + 0.45 * density(r)) ? newStream(r, false) : null)) : []
+  const count = r.motion === 'rain' ? 0 : clamp(Math.round(columns * rows * (0.002 + 0.012 * density(r))), 4, MAX_PARTICLES)
   particles = Array.from({ length: count }, () => newParticle(r, true))
 }
 
 function step(r: Recipe) {
   ticks++
   if (r.motion === 'rain') {
+    let active = streams.reduce((n, s) => (s ? n + 1 : n), 0)
     for (let x = 0; x < columns; x++) {
       const s = streams[x]
       if (!s) {
-        if (Math.random() < 0.002 + 0.006 * r.density) streams[x] = newStream(r, true)
+        if (active < columns * MAX_RAIN_SHARE && Math.random() < 0.002 + 0.006 * density(r)) {
+          streams[x] = newStream(r, true)
+          active++
+        }
         continue
       }
       s.y += s.speed
@@ -180,8 +192,11 @@ function frame(r: Recipe): string {
   }
   const words = buffer
   words.set(blank)
+  const limit = Math.min(MAX_PAINTED, Math.floor(columns * rows * MAX_PAINTED_SHARE))
+  let painted = 0
   const put = (x: number, y: number, glyph: number, color: number) => {
-    if (x < 0 || y < 0 || x >= columns || y >= rows) return
+    if (x < 0 || y < 0 || x >= columns || y >= rows || painted >= limit) return
+    painted++
     const i = (y * columns + x) * 3
     words[i] = glyph
     words[i + 1] = tint(color)
@@ -265,8 +280,8 @@ function toRecipe(raw: unknown, taken: Set<string>): Recipe | string {
     glyphs,
     colors,
     head: hex(r.head) ?? 0xffffff,
-    density: clamp(num(r.density, 0.4), 0.05, 1),
-    speed: clamp(num(r.speed, 0.4), 0, 1),
+    density: clamp(num(r.density, 0.4), 0.05, MAX_DENSITY),
+    speed: clamp(num(r.speed, 0.4), 0, MAX_SPEED),
     sway: clamp(num(r.sway, 0.3), 0, 1),
     wind: clamp(num(r.wind, 0), -1, 1),
   }
