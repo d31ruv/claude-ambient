@@ -292,3 +292,68 @@ test('edit in the menu always targets the active scene, not one previewed on the
   expect((store.get('custom') as { name: string }[]).map(r => r.name)).toEqual(['stars-2'])
   await ui.unmount()
 })
+
+const typeKey = ($: Engine, char: string, before = '') =>
+  ($.prompt as unknown as { edit: (e: object) => Promise<unknown> }).edit({ origin: { kind: 'composer' }, text: before, cursor: before.length, start: before.length, end: before.length, inputText: char })
+
+async function paintedXs($: Engine): Promise<Set<number>> {
+  const ui = await $.ui.mount(UNDERLAY)
+  const raster = await ui.find({ type: 'Raster' })
+  const cells = String((raster?.props as { cells?: string })?.cells ?? '')
+  await ui.unmount()
+  const bytes = Uint8Array.from(atob(cells), c => c.charCodeAt(0))
+  const words = new Uint32Array(bytes.buffer)
+  const xs = new Set<number>()
+  for (let i = 0; i < words.length; i += 3) if (words[i] !== 0x20) xs.add((i / 3) % 60)
+  return xs
+}
+
+test('piano draws a full-height bar per key, on its own column, even with the scene off', async ($, on) => {
+  const { store } = engine(on, [])
+  on('prompt.edit', (_, e) => ({ text: e.text + e.inputText, cursor: e.cursor + e.inputText.length }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await scene($, 'off')
+  expect(await scene($, 'keys piano')).toContain('Keystroke effect: piano')
+  expect(store.get('keyEffect')).toBe('piano')
+
+  expect((await paintedXs($)).size).toBe(0)
+  await typeKey($, 'a')
+  const afterA = await paintedXs($)
+  expect(afterA.size).toBeGreaterThanOrEqual(1)
+  await typeKey($, 'k', 'a')
+  const afterK = await paintedXs($)
+  expect(afterK.size).toBeGreaterThan(afterA.size)
+
+  const ui = await $.ui.mount(UNDERLAY)
+  const raster = await ui.find({ type: 'Raster' })
+  expect(paintedColors(String((raster?.props as { cells?: string })?.cells ?? '')).length).toBeGreaterThanOrEqual(20)
+  await ui.unmount()
+  expect(await scene($, 'keys off')).toContain('off')
+})
+
+test('keystroke effects cycle in the menu, and one can be generated and deleted', async ($, on) => {
+  const { store, asked } = engine(on, [{ name: 'heart-burst', about: 'Pink hearts burst from each key', shape: 'burst', glyphs: '♥·', colors: ['#ff7eb6'], size: 0.4, life: 0.4 }])
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount(PICKER)
+
+  await press($, 'keys:cycle')
+  expect(store.get('keyEffect')).toBe('ripple')
+  await press($, 'keys:cycle')
+  expect(store.get('keyEffect')).toBe('sparkle')
+
+  await $.ui.input({ plugin: 'ambient-scenes', key: 'fx:0', text: 'pink hearts bursting' })
+  await settle()
+  expect(asked[0]?.prompt).toContain('pink hearts bursting')
+  expect((store.get('effects') as { name: string; shape: string }[]).map(fx => `${fx.name}:${fx.shape}`)).toEqual(['heart-burst:burst'])
+  expect(store.get('keyEffect')).toBe('heart-burst')
+
+  await press($, 'keys:delete')
+  expect((store.get('effects') as unknown[]).length).toBe(1)
+  await press($, 'keys:delete')
+  await settle()
+  expect((store.get('effects') as unknown[]).length).toBe(0)
+  expect(store.get('keyEffect')).toBe('off')
+  expect(await scene($, 'keys delete ripple')).toContain('built in')
+  await ui.unmount()
+})

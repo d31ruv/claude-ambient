@@ -13,6 +13,10 @@ type Recipe = {
   sway: number
   wind: number
 }
+type Shape = 'ring' | 'burst' | 'column' | 'float'
+type Effect = { name: string; about: string; shape: Shape; glyphs: number[]; colors: number[]; size: number; life: number }
+type Part = { x: number; y: number; vx: number; vy: number; glyph: number }
+type Spark = { shape: Shape; x: number; y: number; age: number; life: number; glyph: number; color: number; size: number; parts: Part[] }
 type Stream = { y: number; speed: number; length: number; color: number; glyphs: number[] }
 type Particle = { x: number; y: number; vx: number; vy: number; phase: number; sway: number; glyph: number; color: number }
 
@@ -54,6 +58,17 @@ const BUILT_IN: Recipe[] = [
   { name: 'embers', about: 'Warm embers rising from a fire', motion: 'rise', glyphs: codes('·•∙˙'), colors: [0xff8a3d, 0xffb347, 0xff5e3a, 0xffd27a], head: 0, density: 0.35, speed: 0.4, sway: 0.6, wind: 0.05 },
 ]
 
+const KEYS_OFF = 'off'
+const SHAPES: Shape[] = ['ring', 'burst', 'column', 'float']
+const MAX_SPARKS = 24
+const MAX_CUSTOM_EFFECTS = 20
+const BUILT_IN_EFFECTS: Effect[] = [
+  { name: 'ripple', about: 'Rings spread out from each keystroke', shape: 'ring', glyphs: codes('·∘○'), colors: [0x7fd4ff, 0x9fe8ff], size: 0.6, life: 0.5 },
+  { name: 'sparkle', about: 'A small burst of sparks per key', shape: 'burst', glyphs: codes('✦✧*·'), colors: [0xffe08a, 0xffc6f0, 0xa8e6ff], size: 0.5, life: 0.5 },
+  { name: 'piano', about: 'A full-height bar for every key, like a piano roll', shape: 'column', glyphs: codes('│'), colors: [0xff6b6b, 0xffb36b, 0xffe66b, 0x7dff8a, 0x6bd6ff, 0x8a7dff, 0xff7de0], size: 0.3, life: 0.35 },
+  { name: 'float', about: 'The character you type drifts up and fades', shape: 'float', glyphs: codes('·'), colors: [0xe6e6e6, 0xc0c0ff], size: 0.5, life: 0.6 },
+]
+
 const EMOJI = new Set([
   0x25fd, 0x25fe, 0x2614, 0x2615, ...range(0x2648, 0x2653), 0x267f, 0x2693, 0x26a1, 0x26aa, 0x26ab, 0x26bd, 0x26be,
   0x26c4, 0x26c5, 0x26ce, 0x26d4, 0x26ea, 0x26f2, 0x26f3, 0x26f5, 0x26fa, 0x26fd, 0x2705, 0x270a, 0x270b, 0x2728,
@@ -73,6 +88,13 @@ head is the bright leading glyph of a rain stream; other motions ignore it.
 Glyphs: only ASCII, Latin-1, Greek, arrows, math symbols, box drawing, blocks, braille, geometric shapes, dingbats such as ✿ ❀ ✦ ✧ ❄ ★ ☆ · • ∗ ⋆, or half-width katakana. Never emoji, never wide CJK characters.
 It sits behind text, so keep it subtle: density mostly under 0.6, colors that read on a dark terminal.`
 
+const EFFECT_SYSTEM = `You design small keystroke effects drawn with text characters in a terminal: one plays each time the person types a key.
+Reply with one JSON object only, no prose, no code fence:
+{"name": "1-3 word kebab-case name", "about": "one short line", "shape": "ring|burst|column|float", "glyphs": "string of 1-8 single-width characters", "colors": ["#rrggbb", ...1-6], "size": 0-1, "life": 0-1}
+Shapes: ring = rings spreading out from the key; burst = sparks flying out from the key; column = a full-height bar for each key, like a piano roll or equalizer; float = the typed character drifting up and fading (glyphs are only a fallback).
+Glyphs: only ASCII, Latin-1, Greek, arrows, math symbols, box drawing, blocks, braille, geometric shapes, dingbats such as ✦ ✧ ❄ ★ ☆ ♥ · • ∗ ⋆, or half-width katakana. Never emoji, never wide CJK characters.
+size is how far it spreads, life how long it lasts. Keep it light: it plays on every key.`
+
 let chosen = DEFAULT_SCENE
 let designModel = DEFAULT_MODEL
 let dim = 0
@@ -89,6 +111,10 @@ let builtFor = ''
 let streams: (Stream | null)[] = []
 let particles: Particle[] = []
 let ticks = 0
+let keyEffect = KEYS_OFF
+let customEffects: Effect[] = []
+let sparks: Spark[] = []
+let sparksShown = false
 let wobble = 0
 let frameScale = 110 / BASE_FRAME_MS
 let lastFrame = 0
@@ -105,6 +131,9 @@ const all = () => [...BUILT_IN, ...custom]
 const find = (name: string) => all().find(r => r.name === name)
 const activeName = () => preview ?? chosen
 const activeRecipe = () => (activeName() === OFF ? undefined : (find(activeName()) ?? find(DEFAULT_SCENE)))
+const allEffects = () => [...BUILT_IN_EFFECTS, ...customEffects]
+const findEffect = (name: string) => allEffects().find(fx => fx.name === name)
+const sceneKey = (r: Recipe | undefined, width: number, height: number) => `${r?.name ?? 'none'}:${width}x${height}`
 const pace = (r: Recipe) => 0.3 + 1.4 * Math.min(r.speed, perf.speed)
 const density = (r: Recipe) => Math.min(r.density, perf.density)
 const densityRatio = () => perf.density / DEFAULT_PERF.density
@@ -147,10 +176,15 @@ function newParticle(r: Recipe, anywhere: boolean): Particle {
   return { x: rand(0, columns), y, vx, vy, phase: rand(0, Math.PI * 2), sway: rand(0.3, 1) * r.sway * 2, glyph: pick(r.glyphs), color: pick(r.colors) }
 }
 
-function build(r: Recipe, width: number, height: number) {
+function build(r: Recipe | undefined, width: number, height: number) {
   columns = width
   rows = height
-  builtFor = `${r.name}:${width}x${height}`
+  builtFor = sceneKey(r, width, height)
+  if (!r) {
+    streams = []
+    particles = []
+    return
+  }
   streams = r.motion === 'rain' ? Array.from({ length: columns }, () => (Math.random() < Math.min(rainShare(), 0.1 + 0.45 * density(r)) ? newStream(r, false) : null)) : []
   const count = r.motion === 'rain' ? 0 : clamp(Math.round(columns * rows * (0.002 + 0.012 * density(r))), 4, particleCap())
   particles = Array.from({ length: count }, () => newParticle(r, true))
@@ -191,7 +225,67 @@ function step(r: Recipe) {
   }
 }
 
-function frame(r: Recipe): string {
+function spawn(text: string, start: number, inputText: string, key: string | undefined) {
+  const fx = findEffect(keyEffect)
+  if (!fx || columns === 0 || rows === 0) return
+  const position = start + inputText.length
+  const column = position - (text.lastIndexOf('\n', Math.max(0, start - 1)) + 1)
+  const typed = inputText.slice(-1) || key || ''
+  const code = typed.codePointAt(0) ?? Math.floor(Math.random() * 97)
+  const x = clamp(2 + (Math.max(0, column) % Math.max(1, columns - 4)), 0, columns - 1)
+  const y = clamp(Math.round(rows * 0.72), 0, rows - 1)
+  const life = 6 + fx.life * 18
+  const color = fx.shape === 'column' ? (fx.colors[code % fx.colors.length] ?? 0xffffff) : pick(fx.colors)
+  const spark: Spark = { shape: fx.shape, x, y, age: 0, life, glyph: pick(fx.glyphs), color, size: fx.size, parts: [] }
+  if (fx.shape === 'column') spark.x = (code * 7 + 3) % columns
+  if (fx.shape === 'float') spark.glyph = isSafe(code) ? code : pick(fx.glyphs)
+  if (fx.shape === 'burst') {
+    const count = Math.round(5 + fx.size * 9)
+    for (let i = 0; i < count; i++) {
+      const angle = (i / count) * Math.PI * 2 + Math.random() * 0.5
+      const speed = 0.4 + Math.random() * (0.4 + fx.size)
+      spark.parts.push({ x, y, vx: Math.cos(angle) * speed * 2, vy: Math.sin(angle) * speed, glyph: pick(fx.glyphs) })
+    }
+  }
+  sparks.push(spark)
+  if (sparks.length > MAX_SPARKS) sparks.splice(0, sparks.length - MAX_SPARKS)
+}
+
+function stepEffects() {
+  for (const spark of sparks) {
+    spark.age += frameScale
+    for (const part of spark.parts) {
+      part.x += part.vx * frameScale
+      part.y += part.vy * frameScale
+      part.vy += 0.03 * frameScale
+    }
+  }
+  sparks = sparks.filter(spark => spark.age < spark.life)
+}
+
+function drawEffects(put: (x: number, y: number, glyph: number, color: number) => void) {
+  for (const spark of sparks) {
+    const t = clamp(spark.age / spark.life, 0, 1)
+    const color = scale(spark.color, 1 - t * 0.85)
+    if (spark.shape === 'ring') {
+      const radius = 1 + t * (3 + spark.size * 12)
+      const steps = Math.max(12, Math.round(radius * 6))
+      for (let i = 0; i < steps; i++) {
+        const angle = (i / steps) * Math.PI * 2
+        put(Math.round(spark.x + Math.cos(angle) * radius * 2), Math.round(spark.y + Math.sin(angle) * radius), spark.glyph, color)
+      }
+    } else if (spark.shape === 'burst') {
+      for (const part of spark.parts) put(Math.round(part.x), Math.round(part.y), part.glyph, color)
+    } else if (spark.shape === 'column') {
+      const width = 1 + Math.round(spark.size * 2)
+      for (let dx = 0; dx < width; dx++) for (let y = 0; y < rows; y++) put(spark.x + dx, y, spark.glyph, color)
+    } else {
+      put(spark.x, Math.round(spark.y - t * (3 + spark.size * 10)), spark.glyph, color)
+    }
+  }
+}
+
+function frame(r: Recipe | undefined): string {
   if (buffer.length !== columns * rows * 3) {
     buffer = new Uint32Array(columns * rows * 3)
     blank = new Uint32Array(columns * rows * 3)
@@ -213,7 +307,8 @@ function frame(r: Recipe): string {
     words[i + 1] = tint(color)
   }
 
-  if (r.motion === 'rain') {
+  drawEffects(put)
+  if (r?.motion === 'rain') {
     for (let x = 0; x < columns; x++) {
       const s = streams[x]
       if (!s) continue
@@ -224,7 +319,7 @@ function frame(r: Recipe): string {
         put(x, y, s.glyphs[y] ?? SPACE, k === 0 ? r.head : scale(s.color, 0.15 + 0.85 * (1 - k / s.length)))
       }
     }
-  } else {
+  } else if (r) {
     for (const p of particles) {
       if (r.motion === 'twinkle') {
         const bright = (Math.sin(p.phase) + 1) / 2
@@ -329,10 +424,10 @@ function toDesign(r: Recipe) {
   }
 }
 
-async function ask($: EngineInterface, prompt: string): Promise<{ raw?: unknown; error?: string }> {
+async function ask($: EngineInterface, prompt: string, system = SYSTEM): Promise<{ raw?: unknown; error?: string }> {
   $.ui.status(`ambient-scenes: designing with ${designModel}...`)
   try {
-    const reply = await $.model.complete({ model: designModel, system: SYSTEM, prompt, maxTokens: 600, timeoutMs: 60000 })
+    const reply = await $.model.complete({ model: designModel, system, prompt, maxTokens: 600, timeoutMs: 60000 })
     if (!reply.isAnswered) return { error: `the ${designModel} request did not answer (${reply.reason})` }
     const json = /\{[\s\S]*\}/.exec(reply.text)?.[0]
     try {
@@ -457,6 +552,71 @@ async function act($: EngineInterface, label: string, work: () => Promise<string
   }
 }
 
+function toEffect(raw: unknown, taken: Set<string>): Effect | string {
+  if (!raw || typeof raw !== 'object') return 'the reply held no effect'
+  const r = raw as Record<string, unknown>
+  const glyphSource = Array.isArray(r.glyphs) ? r.glyphs : typeof r.glyphs === 'string' ? codes(r.glyphs) : []
+  const glyphs = glyphSource.filter((g): g is number => typeof g === 'number' && isSafe(g)).slice(0, 16)
+  const colors = (Array.isArray(r.colors) ? r.colors : []).map(hex).filter((c): c is number => c !== undefined).slice(0, 8)
+  if (colors.length === 0) return 'it named no usable colors'
+  const base = slug(r.name) || 'effect'
+  let name = base
+  for (let n = 2; taken.has(name) || name === KEYS_OFF; n++) name = `${base}-${n}`
+  return {
+    name,
+    about: (typeof r.about === 'string' ? r.about : '').replace(/\s+/g, ' ').trim().slice(0, 80),
+    shape: SHAPES.includes(r.shape as Shape) ? (r.shape as Shape) : 'burst',
+    glyphs: glyphs.length > 0 ? glyphs : codes('·'),
+    colors,
+    size: clamp(num(r.size, 0.5), 0, 1),
+    life: clamp(num(r.life, 0.5), 0, 1),
+  }
+}
+
+async function setKeyEffect($: EngineInterface, name: string): Promise<string> {
+  keyEffect = name
+  sparks = []
+  await $.store.set('keyEffect', name)
+  $.ui.invalidate('ui.render')
+  return name === KEYS_OFF ? 'Keystroke effect off.' : `Keystroke effect: ${name}. Type in the prompt to see it.`
+}
+
+const cycleKeyEffect = ($: EngineInterface) => {
+  const names = [KEYS_OFF, ...allEffects().map(fx => fx.name)]
+  return setKeyEffect($, names[(names.indexOf(keyEffect) + 1) % names.length] ?? KEYS_OFF)
+}
+
+async function createEffect($: EngineInterface, vibe: string): Promise<string> {
+  const { raw, error } = await ask($, `The keystroke effect: ${vibe}`, EFFECT_SYSTEM)
+  if (error) return `Could not design an effect: ${error}. Try again.`
+  const fx = toEffect(raw, new Set(allEffects().map(e => e.name)))
+  if (typeof fx === 'string') return `Could not use the design: ${fx}. Try describing it differently.`
+  customEffects = [...customEffects, fx].slice(-MAX_CUSTOM_EFFECTS)
+  await $.store.set('effects', customEffects)
+  await setKeyEffect($, fx.name)
+  return `Created keystroke effect "${fx.name}"${fx.about ? `: ${fx.about}` : ''}. Type in the prompt to see it.`
+}
+
+async function removeEffect($: EngineInterface, name: string): Promise<string> {
+  if (BUILT_IN_EFFECTS.some(fx => fx.name === name)) return `"${name}" is built in and can't be deleted.`
+  if (!customEffects.some(fx => fx.name === name)) return `No keystroke effect named "${name}".`
+  customEffects = customEffects.filter(fx => fx.name !== name)
+  await $.store.set('effects', customEffects)
+  if (keyEffect === name) await setKeyEffect($, KEYS_OFF)
+  else $.ui.invalidate('ui.render')
+  return `Deleted keystroke effect "${name}".`
+}
+
+async function keysCommand($: EngineInterface, value: string | undefined): Promise<string> {
+  const list = `Effects: ${[KEYS_OFF, ...allEffects().map(fx => fx.name)].join(', ')}.`
+  if (!value) return `Keystroke effect: ${keyEffect}. ${list} /scene keys <name|off> or /scene keys <describe one>.`
+  const word = value.trim().toLowerCase()
+  const removal = /^(?:delete|remove|rm)\s+(\S+)$/.exec(word)
+  if (removal?.[1]) return removeEffect($, removal[1])
+  if (word === KEYS_OFF || findEffect(word)) return setKeyEffect($, word)
+  return createEffect($, value.trim())
+}
+
 const isHeavier = (key: keyof typeof DEFAULT_PERF) => perf[key] > DEFAULT_PERF[key] + 1e-9
 const anyHeavier = () => (Object.keys(DEFAULT_PERF) as (keyof typeof DEFAULT_PERF)[]).some(isHeavier)
 const nextStep = (steps: number[], value: number) => steps[(steps.findIndex(v => Math.abs(v - value) < 1e-9) + 1) % steps.length] ?? steps[0] ?? value
@@ -515,6 +675,17 @@ export const register: Register = on => {
         painted: snapTo(PAINTED_STEPS, raw.painted, DEFAULT_PERF.painted),
       }
     }
+    const savedEffects = await $.store.get('effects')
+    const takenEffects = new Set(BUILT_IN_EFFECTS.map(fx => fx.name))
+    customEffects = []
+    for (const raw of Array.isArray(savedEffects) ? savedEffects : []) {
+      const fx = toEffect(raw, takenEffects)
+      if (typeof fx === 'string') continue
+      takenEffects.add(fx.name)
+      customEffects.push(fx)
+    }
+    const savedKeys = await $.store.get('keyEffect')
+    if (typeof savedKeys === 'string' && (savedKeys === KEYS_OFF || findEffect(savedKeys))) keyEffect = savedKeys
     const savedPause = await $.store.get('pauseOnType')
     if (typeof savedPause === 'boolean') pauseOnType = savedPause
     const savedModel = await $.store.get('model')
@@ -526,21 +697,24 @@ export const register: Register = on => {
 
     await $.command.register({
       name: 'scene',
-      description: 'Animated background: /scene opens the menu (scenes, edit, new, settings); /scene <name|off|vibe> and edit|rename|delete|model|overlay|pause',
+      description: 'Animated background and keystroke effects: /scene opens the menu; /scene <name|off|vibe>, keys, edit, rename, delete, model, overlay, pause, perf',
     })
     $.clock.every(TICK_MS, async () => {
       const r = activeRecipe()
-      if (!r || columns === 0) return
+      if ((!r && keyEffect === KEYS_OFF && !sparksShown) || columns === 0) return
       const now = Date.now()
-      if (pauseOnType && now - lastEdit < TYPING_PAUSE_MS) return
-      if (builtFor !== `${r.name}:${columns}x${rows}`) {
+      const typing = pauseOnType && now - lastEdit < TYPING_PAUSE_MS
+      if ((typing || !r) && sparks.length === 0 && !sparksShown) return
+      if (builtFor !== sceneKey(r, columns, rows)) {
         $.ui.invalidate('ui.render')
         return
       }
       if (lastFrame && now - lastFrame < 1000 / perf.fps - 8) return
       frameScale = lastFrame ? Math.min(3, (now - lastFrame) / BASE_FRAME_MS) : 110 / BASE_FRAME_MS
       lastFrame = now
-      step(r)
+      if (r && !typing) step(r)
+      stepEffects()
+      sparksShown = sparks.length > 0
       await $.ui.blit({ requestId: SITE, key: RASTER_KEY, columns, rows, cells: frame(r) }).catch(() => undefined)
     })
 
@@ -549,6 +723,7 @@ export const register: Register = on => {
 
   on('prompt.edit', ($, e, next) => {
     lastEdit = Date.now()
+    if (keyEffect !== KEYS_OFF) spawn(e.text, e.start, e.inputText, e.key?.key)
     return next(e)
   }).catch(($, e, next) => next(e))
 
@@ -557,7 +732,7 @@ export const register: Register = on => {
     const lower = arg.toLowerCase()
 
     if (!arg) {
-      const opened = await $.ui.open({ id: PICKER, title: 'Scenes', focus: true, closeOnEscape: true, rows: Math.min(all().length + (showAdvanced ? 36 : 26), 52) })
+      const opened = await $.ui.open({ id: PICKER, title: 'Scenes', focus: true, closeOnEscape: true, rows: Math.min(all().length + (showAdvanced ? 40 : 30), 56) })
       return { text: opened.isPlaced ? 'Scene menu open: arrows move and preview, Enter chooses or changes, Esc closes.' : 'The scene picker could not open here.' }
     }
 
@@ -568,6 +743,9 @@ export const register: Register = on => {
 
     const overlayCommandMatch = /^overlay(?:\s+(\S+))?(?:\s+(\S+))?$/i.exec(arg)
     if (overlayCommandMatch) return { text: await overlayCommand($, overlayCommandMatch[1], overlayCommandMatch[2]) }
+
+    const keysMatch = /^(?:keys|effect|effects|keystroke)(?:\s+([\s\S]+))?$/i.exec(arg)
+    if (keysMatch) return { text: await keysCommand($, keysMatch[1]) }
 
     const perfMatch = /^(?:perf|limits|advanced)(?:\s+(\S+))?$/i.exec(arg)
     if (perfMatch) {
@@ -667,6 +845,13 @@ export const register: Register = on => {
           submitLabel="create"
           onSubmit={submit(`Designing with ${designModel}...`, value => create($, value))}
         />
+        <Input
+          key={`fx:${rev}`}
+          label="Effect   "
+          placeholder="describe a keystroke effect, e.g. pink hearts bursting"
+          submitLabel="create"
+          onSubmit={submit(`Designing an effect with ${designModel}...`, value => createEffect($, value))}
+        />
         <Text>{' '}</Text>
         <Text bold>Settings</Text>
         <Box flexDirection="row">
@@ -676,6 +861,31 @@ export const register: Register = on => {
           </Button>
           <Text dimColor>{'  Off / 20 / 40 / 60 / 80%'}</Text>
         </Box>
+        <Box flexDirection="row">
+          <Text>{'Keystroke effect    '}</Text>
+          <Button key="keys:cycle" onPress={() => act($, '', () => cycleKeyEffect($))}>
+            {keyEffect === KEYS_OFF ? 'Off' : capitalize(keyEffect)}
+          </Button>
+          <Text dimColor>{`  Off / ${allEffects().map(fx => capitalize(fx.name)).join(' / ')}`}</Text>
+        </Box>
+        {customEffects.some(fx => fx.name === keyEffect) ? (
+          <Button
+            key="keys:delete"
+            onPress={() => {
+              const name = keyEffect
+              if (armedDelete !== `fx:${name}`) {
+                armedDelete = `fx:${name}`
+                notice = `Press again to delete the "${name}" effect.`
+                $.ui.invalidate('ui.render')
+                return
+              }
+              armedDelete = ''
+              void act($, 'Deleting...', () => removeEffect($, name))
+            }}
+          >
+            {armedDelete === `fx:${keyEffect}` ? `Press again to delete ${keyEffect}` : `Delete effect ${keyEffect}`}
+          </Button>
+        ) : null}
         <Box flexDirection="row">
           <Text>{'Pause while typing  '}</Text>
           <Button key="pause:toggle" onPress={() => act($, '', () => setPause($, !pauseOnType))}>
@@ -771,10 +981,10 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'Underlay' }, async ($, e, next) => {
     const r = activeRecipe()
-    if (!r || e.surface !== 'terminal') return next(e)
+    if ((!r && keyEffect === KEYS_OFF) || e.surface !== 'terminal') return next(e)
     const width = clamp(e.props.columns, 1, 512)
     const height = clamp(e.props.rows, 1, 256)
-    if (builtFor !== `${r.name}:${width}x${height}`) build(r, width, height)
+    if (builtFor !== sceneKey(r, width, height)) build(r, width, height)
     const { Box, Raster } = $.ui.resolve(e)
 
     return (
