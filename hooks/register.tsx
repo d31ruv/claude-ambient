@@ -728,7 +728,7 @@ export const register: Register = on => {
             {anyHeavier() ? (
               <Text>
                 {
-                  '⚠ Above the default limits. Each step up makes Terminal redraw more of the window every second, which can make typing, scrolling and other apps lag, most in Terminal.app, on battery, or with several Claude windows animating at once. With the old 12 fps full-window matrix we measured Terminal.app at about 53% CPU. Keep Pause while typing on, and use Reset to defaults if input feels slow.'
+                  '⚠ Above the default limits. Each step up makes Terminal redraw more of the window every second, which can make typing, scrolling and other apps lag, most in Terminal.app, on battery, or with several Claude windows animating at once. Keep Pause while typing on, and use Reset to defaults if input feels slow.'
                 }
               </Text>
             ) : (
