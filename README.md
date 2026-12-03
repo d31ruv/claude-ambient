@@ -12,6 +12,8 @@ It is a small **official-API mod** (one TypeScript file, no dependencies). It is
 /scene neon cyberpunk thunderstorm        describe a vibe, Claude designs it
 /scene edit sakura slower, in pale blue   change a scene in words
 /scene rename neon-thunderstorm storm     rename one of yours
+/scene keys piano                         keystroke effect: ripple, sparkle, piano, float
+/scene keys pink hearts bursting          describe a keystroke effect, Claude designs it
 /scene overlay 40                         black overlay: off, 20, 40, 60 or 80%
 /scene pause off                          keep animating while you type
 /scene off                                turn it off
@@ -78,6 +80,23 @@ Claude turns your words into a small recipe: the characters, a palette and one o
 
 `/scene edit <name> <change>` reworks a scene from your words and keeps everything you did not mention. Editing a built-in scene saves your version as a new scene, so the originals stay as they are. `/scene rename <old> <new>` renames one of your own scenes.
 
+### Keystroke effects
+
+Something plays every time you type a key in the prompt:
+
+| Effect | What it does |
+|---|---|
+| `ripple` | Rings spread out from where you type |
+| `sparkle` | A small burst of sparks per key |
+| `piano` | A full-height bar for every key, each key on its own column like a piano roll |
+| `float` | The character you type drifts up and fades |
+
+Pick one in the menu under **Settings > Keystroke effect**, or with `/scene keys piano` (and `/scene keys off`). Effects work with any scene, and with the background scene off too. They keep playing while **Pause while typing** holds the scene still, since they only redraw a few cells.
+
+Make your own the same way as a scene: type a vibe in the menu's **Effect** field, or `/scene keys pink hearts bursting`. Claude picks a shape (rings, a burst, full-height bars or a floating character), the characters, colours, size and how long it lasts; as with scenes, it is data and never code. Your effects appear in the setting's cycle, and the menu offers **Delete effect** (press twice) while one of yours is selected.
+
+Effects follow your cursor's column in the prompt. Claude Code does not tell mods where the prompt box sits on screen, so ripples, sparks and floating characters start a little above the lower part of the window rather than exactly on the cursor; piano bars run the full height, so they are not affected.
+
 ### Tone it down with a black overlay
 
 The menu's **Black overlay** setting cycles Off, 20, 40, 60 and 80% each time you press Enter on it. `/scene overlay 40` (or `off`) does the same from the prompt. It dims the animation as if a dark sheet lay over it: terminal cells cannot be partly transparent, so the overlay is applied to the animation's own colours and your terminal background, wallpaper and text are never covered. The setting is remembered.
@@ -94,8 +113,8 @@ Each design or edit is one short model call, which counts toward your session's 
 
 - **Scenes**: every scene, yours included. Arrow through them to preview each live; Enter makes it your active scene (marked ●). Moving on to the rest of the menu returns the background to the active scene.
 - **Active scene**: **Edit** takes a change in words (a built-in is saved as your own copy), **Rename** gives one of your scenes a new name, and **Delete** removes one of yours after a second press.
-- **New scene**: type a vibe and press Enter, and Claude designs it.
-- **Settings**: **Black overlay** (Off, 20, 40, 60, 80%), **Pause while typing** (On or Off), **Designer model** (Haiku, Sonnet, Opus) and **Advanced**, which shows the performance limits.
+- **New**: type a vibe for a scene, or for a keystroke effect, and press Enter; Claude designs it.
+- **Settings**: **Keystroke effect** (Off, Ripple, Sparkle, Piano, Float and yours), **Black overlay** (Off, 20, 40, 60, 80%), **Pause while typing** (On or Off), **Designer model** (Haiku, Sonnet, Opus) and **Advanced**, which shows the performance limits.
 
 Esc closes the menu. Everything is remembered for the next session, and every action also has a `/scene ...` command.
 
