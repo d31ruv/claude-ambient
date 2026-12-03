@@ -10,6 +10,8 @@ It is a small **official-API mod** (one TypeScript file, no dependencies). It is
 /scene                                    open the scene picker
 /scene sakura                             switch to a scene
 /scene neon cyberpunk thunderstorm        describe a vibe, Claude designs it
+/scene edit sakura slower, in pale blue   change a scene in words
+/scene rename neon-thunderstorm storm     rename one of yours
 /scene off                                turn it off
 ```
 
@@ -61,11 +63,24 @@ New installs start on `embers`, the calmest scene. Your pick is remembered from 
 /scene ocean bubbles in teal and white
 ```
 
-Claude (Haiku) turns your words into a small recipe: the characters, a palette and one of five motions (`rain`, `fall`, `rise`, `drift`, `twinkle`), plus density, speed, sway and wind. The recipe is saved, switched on and added to the picker. Up to 40 of your scenes are kept across sessions. `/scene delete <name>` removes one.
+Claude turns your words into a small recipe: the characters, a palette and one of five motions (`rain`, `fall`, `rise`, `drift`, `twinkle`), plus density, speed, sway and wind. The recipe is saved, switched on and added to the picker. Up to 40 of your scenes are kept across sessions. `/scene delete <name>` removes one.
 
 ![A scene designed from "neon cyberpunk thunderstorm"](docs/neon-thunderstorm.png)
 
-Each design is one short Haiku call, which counts toward your session's usage like any other request.
+### Change or rename a scene
+
+```
+/scene edit fireflies slower and a little warmer
+/scene rename fireflies pond-lights
+```
+
+`/scene edit <name> <change>` reworks a scene from your words and keeps everything you did not mention. Editing a built-in scene saves your version as a new scene, so the originals stay as they are. `/scene rename <old> <new>` renames one of your own scenes.
+
+### Choose the designer model
+
+Scenes are designed with **Sonnet** by default. `/scene model haiku` is faster and cheaper, `/scene model opus` takes more care, and `/scene model` on its own shows the current one. The choice is remembered.
+
+Each design or edit is one short model call, which counts toward your session's usage like any other request.
 
 ## The picker
 
