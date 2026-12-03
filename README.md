@@ -12,6 +12,7 @@ It is a small **official-API mod** (one TypeScript file, no dependencies). It is
 /scene neon cyberpunk thunderstorm        describe a vibe, Claude designs it
 /scene edit sakura slower, in pale blue   change a scene in words
 /scene rename neon-thunderstorm storm     rename one of yours
+/scene overlay black 30                   tone it down (black or white, 0 to 45%)
 /scene off                                turn it off
 ```
 
@@ -75,6 +76,18 @@ Claude turns your words into a small recipe: the characters, a palette and one o
 ```
 
 `/scene edit <name> <change>` reworks a scene from your words and keeps everything you did not mention. Editing a built-in scene saves your version as a new scene, so the originals stay as they are. `/scene rename <old> <new>` renames one of your own scenes.
+
+### Tone it down with an overlay
+
+The picker has an **Overlay** row (Off, Black, White) and an **Opacity** row with `-` and `+`, in 5% steps from 0 to 45%. The same works as a command:
+
+```
+/scene overlay black 30
+/scene overlay white 0.2
+/scene overlay off
+```
+
+Black dims the animation and white softens it toward pale, as if a sheet of that colour lay over it. Terminal cells cannot be partly transparent, so the overlay is applied to the animation's own colours: your terminal background, wallpaper and text are never covered. Opacity stops below 50% so the scene always stays visible. Your setting is remembered.
 
 ### Choose the designer model
 
