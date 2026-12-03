@@ -18,6 +18,8 @@ type Particle = { x: number; y: number; vx: number; vy: number; phase: number; s
 
 const OFF = 'off'
 const DEFAULT_SCENE = 'embers'
+const MODELS = ['haiku', 'sonnet', 'opus']
+const DEFAULT_MODEL = 'sonnet'
 const PICKER = 'scene-picker'
 const SITE = 'site:underlay'
 const RASTER_KEY = 'scene'
@@ -59,6 +61,7 @@ Glyphs: only ASCII, Latin-1, Greek, arrows, math symbols, box drawing, blocks, b
 It sits behind text, so keep it subtle: density mostly under 0.6, colors that read on a dark terminal.`
 
 let chosen = DEFAULT_SCENE
+let designModel = DEFAULT_MODEL
 let preview: string | undefined
 let custom: Recipe[] = []
 let columns = 0
@@ -253,24 +256,100 @@ async function choose($: EngineInterface, name: string) {
   $.ui.invalidate('ui.render')
 }
 
-async function create($: EngineInterface, vibe: string): Promise<string> {
-  $.ui.status('ambient-scenes: designing a scene...')
-  const reply = await $.model.complete({ model: 'haiku', system: SYSTEM, prompt: `The vibe: ${vibe}`, maxTokens: 500, timeoutMs: 45000 })
-  $.ui.status(undefined)
-  if (!reply.isAnswered) return `Could not design a scene (${reply.reason}). Try again.`
-  const json = /\{[\s\S]*\}/.exec(reply.text)?.[0]
-  let raw: unknown
-  try {
-    raw = json ? JSON.parse(json) : undefined
-  } catch {
-    raw = undefined
+const isBuiltIn = (name: string) => BUILT_IN.some(r => r.name === name)
+const toHex = (color: number) => `#${color.toString(16).padStart(6, '0')}`
+
+function toDesign(r: Recipe) {
+  return {
+    name: r.name,
+    about: r.about,
+    motion: r.motion,
+    glyphs: String.fromCodePoint(...r.glyphs.slice(0, 12)),
+    colors: r.colors.map(toHex),
+    head: toHex(r.head),
+    density: r.density,
+    speed: r.speed,
+    sway: r.sway,
+    wind: r.wind,
   }
+}
+
+async function ask($: EngineInterface, prompt: string): Promise<{ raw?: unknown; error?: string }> {
+  $.ui.status(`ambient-scenes: designing with ${designModel}...`)
+  try {
+    const reply = await $.model.complete({ model: designModel, system: SYSTEM, prompt, maxTokens: 600, timeoutMs: 60000 })
+    if (!reply.isAnswered) return { error: `the ${designModel} request did not answer (${reply.reason})` }
+    const json = /\{[\s\S]*\}/.exec(reply.text)?.[0]
+    try {
+      return { raw: json ? JSON.parse(json) : undefined }
+    } catch {
+      return { raw: undefined }
+    }
+  } catch (err) {
+    return { error: `the ${designModel} request was refused (${err instanceof Error ? err.message : String(err)})` }
+  } finally {
+    $.ui.status(undefined)
+  }
+}
+
+async function save($: EngineInterface, list: Recipe[]) {
+  custom = list.slice(-MAX_CUSTOM)
+  await $.store.set('custom', custom)
+}
+
+async function create($: EngineInterface, vibe: string): Promise<string> {
+  const { raw, error } = await ask($, `The vibe: ${vibe}`)
+  if (error) return `Could not design a scene: ${error}. Try again.`
   const recipe = toRecipe(raw, new Set(all().map(r => r.name)))
   if (typeof recipe === 'string') return `Could not use the design: ${recipe}. Try describing it differently.`
-  custom = [...custom, recipe].slice(-MAX_CUSTOM)
-  await $.store.set('custom', custom)
+  await save($, [...custom, recipe])
   await choose($, recipe.name)
-  return `Created scene "${recipe.name}"${recipe.about ? `: ${recipe.about}` : ''}. /scene opens the picker; /scene delete ${recipe.name} removes it.`
+  return `Created scene "${recipe.name}"${recipe.about ? `: ${recipe.about}` : ''}. /scene edit ${recipe.name} <change> updates it; /scene delete ${recipe.name} removes it.`
+}
+
+async function edit($: EngineInterface, name: string, change: string): Promise<string> {
+  const current = find(name)
+  if (!current) return `No scene named "${name}".`
+  const { raw, error } = await ask(
+    $,
+    `Here is an existing scene:\n${JSON.stringify(toDesign(current))}\nChange it like this: ${change}\nReply with the whole updated scene as one JSON object, keeping everything the change does not mention.`,
+  )
+  if (error) return `Could not update "${name}": ${error}. Try again.`
+  if (!raw || typeof raw !== 'object') return `Could not use the update for "${name}". Try describing the change differently.`
+  if (isBuiltIn(name)) {
+    const copy = toRecipe(raw, new Set(all().map(r => r.name)))
+    if (typeof copy === 'string') return `Could not use the update: ${copy}. Try describing the change differently.`
+    await save($, [...custom, copy])
+    await choose($, copy.name)
+    return `"${name}" is built in, so the change was saved as a new scene "${copy.name}". /scene rename ${copy.name} <new name> renames it.`
+  }
+  const updated = toRecipe({ ...(raw as Record<string, unknown>), name }, new Set(all().map(r => r.name).filter(n => n !== name)))
+  if (typeof updated === 'string') return `Could not use the update: ${updated}. Try describing the change differently.`
+  await save($, custom.map(r => (r.name === name ? updated : r)))
+  await choose($, name)
+  return `Updated scene "${name}"${updated.about ? `: ${updated.about}` : ''}.`
+}
+
+async function rename($: EngineInterface, from: string, to: string): Promise<string> {
+  if (isBuiltIn(from)) return `"${from}" is built in and can't be renamed. /scene edit ${from} <change> saves a copy you can rename.`
+  if (!custom.some(r => r.name === from)) return `No scene named "${from}".`
+  const next = slug(to)
+  if (!next) return `"${to}" is not a usable name. Use letters, digits and hyphens.`
+  if (next === from) return `"${from}" already has that name.`
+  if (next === OFF || find(next)) return `A scene named "${next}" already exists.`
+  await save($, custom.map(r => (r.name === from ? { ...r, name: next } : r)))
+  if (chosen === from) await choose($, next)
+  else $.ui.invalidate('ui.render')
+  return `Renamed "${from}" to "${next}".`
+}
+
+async function setModel($: EngineInterface, wanted: string | undefined): Promise<string> {
+  if (!wanted) return `Scenes are designed with ${designModel}. /scene model ${MODELS.join(' | ')} switches it.`
+  const model = wanted.toLowerCase()
+  if (!MODELS.includes(model)) return `Unknown model "${wanted}". Use one of: ${MODELS.join(', ')}.`
+  designModel = model
+  await $.store.set('model', model)
+  return `Scenes will be designed with ${model}.`
 }
 
 export const register: Register = on => {
@@ -284,6 +363,8 @@ export const register: Register = on => {
       taken.add(recipe.name)
       custom.push(recipe)
     }
+    const savedModel = await $.store.get('model')
+    if (typeof savedModel === 'string' && MODELS.includes(savedModel)) designModel = savedModel
     const saved = await $.store.get('scene')
     if (typeof saved === 'string' && (saved === OFF || find(saved))) chosen = saved
     restart()
@@ -291,7 +372,7 @@ export const register: Register = on => {
 
     await $.command.register({
       name: 'scene',
-      description: 'Animated background: /scene opens the picker, /scene <name|off>, /scene <describe a vibe> makes one',
+      description: 'Animated background: /scene opens the picker; /scene <name|off>; /scene <vibe> makes one; /scene edit|rename|delete|model',
     })
     $.clock.every(TICK_MS, async () => {
       const r = activeRecipe()
@@ -321,13 +402,29 @@ export const register: Register = on => {
       return { text: lower === OFF ? 'Background scene off.' : `Background scene: ${lower}.` }
     }
 
+    const modelCommand = /^model(?:\s+(\S+))?$/i.exec(arg)
+    if (modelCommand) return { text: await setModel($, modelCommand[1]) }
+
+    const editCommand = /^(?:edit|update|tweak)\s+(\S+)(?:\s+([\s\S]+))?$/i.exec(arg)
+    if (editCommand?.[1]) {
+      const name = editCommand[1].toLowerCase()
+      if (!editCommand[2]?.trim()) return { text: `Say what to change: /scene edit ${name} <change>, for example "slower and in blue".` }
+      return { text: await edit($, name, editCommand[2].trim()) }
+    }
+
+    const renameCommand = /^(?:rename|mv)\s+(\S+)(?:\s+([\s\S]+))?$/i.exec(arg)
+    if (renameCommand?.[1]) {
+      const from = renameCommand[1].toLowerCase()
+      if (!renameCommand[2]?.trim()) return { text: `Give the new name: /scene rename ${from} <new name>.` }
+      return { text: await rename($, from, renameCommand[2].trim()) }
+    }
+
     const removal = /^(delete|remove|rm)\s+(\S+)$/.exec(lower)
     if (removal?.[2]) {
       const name = removal[2]
-      if (BUILT_IN.some(r => r.name === name)) return { text: `"${name}" is built in and can't be deleted.` }
+      if (isBuiltIn(name)) return { text: `"${name}" is built in and can't be deleted.` }
       if (!custom.some(r => r.name === name)) return { text: `No scene named "${name}".` }
-      custom = custom.filter(r => r.name !== name)
-      await $.store.set('custom', custom)
+      await save($, custom.filter(r => r.name !== name))
       if (chosen === name) await choose($, DEFAULT_SCENE)
       else $.ui.invalidate('ui.render')
       return { text: `Deleted scene "${name}".` }
@@ -348,7 +445,7 @@ export const register: Register = on => {
             {item.name} <Text dimColor>{item.about}</Text>
           </Button>
         ))}
-        <Text dimColor>↑↓ preview · Enter choose · Esc cancel · /scene "a vibe" makes one</Text>
+        <Text dimColor>{'↑↓ preview · Enter choose · Esc cancel · /scene edit|rename|delete <name>'}</Text>
       </Box>
     )
   })
