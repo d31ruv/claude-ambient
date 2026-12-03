@@ -1,6 +1,7 @@
 import type { EngineInterface, Register } from 'claude-code'
 
 type Motion = 'rain' | 'fall' | 'rise' | 'drift' | 'twinkle'
+type Overlay = 'off' | 'black' | 'white'
 type Recipe = {
   name: string
   about: string
@@ -20,6 +21,10 @@ const OFF = 'off'
 const DEFAULT_SCENE = 'embers'
 const MODELS = ['haiku', 'sonnet', 'opus']
 const DEFAULT_MODEL = 'sonnet'
+const OVERLAYS: Overlay[] = ['off', 'black', 'white']
+const OPACITY_STEP = 0.05
+const MAX_OPACITY = 0.45
+const DEFAULT_OPACITY = 0.2
 const PICKER = 'scene-picker'
 const SITE = 'site:underlay'
 const RASTER_KEY = 'scene'
@@ -62,6 +67,8 @@ It sits behind text, so keep it subtle: density mostly under 0.6, colors that re
 
 let chosen = DEFAULT_SCENE
 let designModel = DEFAULT_MODEL
+let overlay: Overlay = 'off'
+let opacity = DEFAULT_OPACITY
 let preview: string | undefined
 let custom: Recipe[] = []
 let columns = 0
@@ -83,6 +90,15 @@ const pace = (r: Recipe) => 0.3 + 1.4 * r.speed
 function scale(color: number, f: number): number {
   const k = clamp(f, 0, 1)
   return (Math.round(((color >> 16) & 255) * k) << 16) | (Math.round(((color >> 8) & 255) * k) << 8) | Math.round((color & 255) * k)
+}
+
+const toOpacity = (n: number) => clamp(Math.round(Math.round(n / OPACITY_STEP) * OPACITY_STEP * 100) / 100, 0, MAX_OPACITY)
+
+function tint(color: number): number {
+  if (overlay === 'off' || opacity <= 0) return color
+  const target = overlay === 'black' ? 0 : 255
+  const mix = (c: number) => Math.round(c * (1 - opacity) + target * opacity)
+  return (mix((color >> 16) & 255) << 16) | (mix((color >> 8) & 255) << 8) | mix(color & 255)
 }
 
 function newStream(r: Recipe, fromTop: boolean): Stream {
@@ -158,7 +174,7 @@ function frame(r: Recipe): string {
     if (x < 0 || y < 0 || x >= columns || y >= rows) return
     const i = (y * columns + x) * 3
     words[i] = glyph
-    words[i + 1] = color
+    words[i + 1] = tint(color)
   }
 
   if (r.motion === 'rain') {
@@ -343,6 +359,42 @@ async function rename($: EngineInterface, from: string, to: string): Promise<str
   return `Renamed "${from}" to "${next}".`
 }
 
+async function setOverlay($: EngineInterface, color: Overlay | undefined, level: number | undefined) {
+  if (color) overlay = color
+  if (level !== undefined) {
+    opacity = toOpacity(level)
+    if (!color && overlay === 'off') overlay = 'black'
+  }
+  await $.store.set('overlay', { color: overlay, opacity })
+  $.ui.invalidate('ui.render')
+}
+
+const describeOverlay = () => (overlay === 'off' ? 'Overlay off' : `Overlay ${overlay} at ${Math.round(opacity * 100)}%`)
+
+function parseOpacity(text: string): number | string {
+  const value = Number(text.replace(/%$/, ''))
+  if (!Number.isFinite(value) || value < 0) return `"${text}" is not an opacity. Use 0 to 45, for example 30 or 0.3.`
+  const level = text.endsWith('%') || value > 1 ? value / 100 : value
+  if (level >= 0.5) return `Opacity must stay below 50% so the scene still shows; the most is ${Math.round(MAX_OPACITY * 100)}%.`
+  return level
+}
+
+async function overlayCommand($: EngineInterface, first: string | undefined, second: string | undefined): Promise<string> {
+  if (!first) return `${describeOverlay()}. /scene overlay black|white [0-45] or /scene overlay off.`
+  const word = first.toLowerCase()
+  const color = OVERLAYS.includes(word as Overlay) ? (word as Overlay) : undefined
+  const levelText = color ? second : first
+  if (!color && (second || !/^[\d.]+%?$/.test(first))) return `Unknown overlay "${first}". Use black, white or off.`
+  let level: number | undefined
+  if (levelText) {
+    const parsed = parseOpacity(levelText)
+    if (typeof parsed === 'string') return parsed
+    level = parsed
+  }
+  await setOverlay($, color, level)
+  return `${describeOverlay()}.`
+}
+
 async function setModel($: EngineInterface, wanted: string | undefined): Promise<string> {
   if (!wanted) return `Scenes are designed with ${designModel}. /scene model ${MODELS.join(' | ')} switches it.`
   const model = wanted.toLowerCase()
@@ -363,6 +415,12 @@ export const register: Register = on => {
       taken.add(recipe.name)
       custom.push(recipe)
     }
+    const savedOverlay = await $.store.get('overlay')
+    if (savedOverlay && typeof savedOverlay === 'object') {
+      const { color, opacity: level } = savedOverlay as { color?: unknown; opacity?: unknown }
+      if (OVERLAYS.includes(color as Overlay)) overlay = color as Overlay
+      if (typeof level === 'number') opacity = toOpacity(level)
+    }
     const savedModel = await $.store.get('model')
     if (typeof savedModel === 'string' && MODELS.includes(savedModel)) designModel = savedModel
     const saved = await $.store.get('scene')
@@ -372,7 +430,7 @@ export const register: Register = on => {
 
     await $.command.register({
       name: 'scene',
-      description: 'Animated background: /scene opens the picker; /scene <name|off>; /scene <vibe> makes one; /scene edit|rename|delete|model',
+      description: 'Animated background: /scene opens the picker; /scene <name|off>; /scene <vibe> makes one; /scene edit|rename|delete|model|overlay',
     })
     $.clock.every(TICK_MS, async () => {
       const r = activeRecipe()
@@ -393,7 +451,7 @@ export const register: Register = on => {
     const lower = arg.toLowerCase()
 
     if (!arg) {
-      const opened = await $.ui.open({ id: PICKER, title: 'Scenes', focus: true, closeOnEscape: true, rows: Math.min(all().length + 4, 16) })
+      const opened = await $.ui.open({ id: PICKER, title: 'Scenes', focus: true, closeOnEscape: true, rows: Math.min(all().length + 7, 20) })
       return { text: opened.isPlaced ? 'Scene picker open: arrows preview, Enter chooses, Esc cancels.' : 'The scene picker could not open here.' }
     }
 
@@ -401,6 +459,9 @@ export const register: Register = on => {
       await choose($, lower)
       return { text: lower === OFF ? 'Background scene off.' : `Background scene: ${lower}.` }
     }
+
+    const overlayCommandMatch = /^overlay(?:\s+(\S+))?(?:\s+(\S+))?$/i.exec(arg)
+    if (overlayCommandMatch) return { text: await overlayCommand($, overlayCommandMatch[1], overlayCommandMatch[2]) }
 
     const modelCommand = /^model(?:\s+(\S+))?$/i.exec(arg)
     if (modelCommand) return { text: await setModel($, modelCommand[1]) }
@@ -445,6 +506,26 @@ export const register: Register = on => {
             {item.name} <Text dimColor>{item.about}</Text>
           </Button>
         ))}
+        <Box flexDirection="row">
+          <Text>{'Overlay  '}</Text>
+          {OVERLAYS.map(o => (
+            <Button key={`overlay:${o}`} onPress={() => setOverlay($, o, undefined)}>
+              {o === overlay ? '● ' : ''}
+              {o === 'off' ? 'Off' : o === 'black' ? 'Black' : 'White'}
+            </Button>
+          ))}
+        </Box>
+        <Box flexDirection="row">
+          <Text>{'Opacity  '}</Text>
+          <Button key="opacity:down" onPress={() => setOverlay($, undefined, opacity - OPACITY_STEP)}>
+            -
+          </Button>
+          <Text>{` ${Math.round(opacity * 100)}% `}</Text>
+          <Button key="opacity:up" onPress={() => setOverlay($, undefined, opacity + OPACITY_STEP)}>
+            +
+          </Button>
+          <Text dimColor>{overlay === 'off' ? '  (overlay off)' : `  max ${Math.round(MAX_OPACITY * 100)}%`}</Text>
+        </Box>
         <Text dimColor>{'↑↓ preview · Enter choose · Esc cancel · /scene edit|rename|delete <name>'}</Text>
       </Box>
     )

@@ -84,3 +84,80 @@ test('renames a scene of your own and refuses clashes and built-ins', async ($, 
   expect(await scene($, 'rename pond-lights')).toContain('Give the new name')
   expect(await scene($, 'edit pond-lights')).toContain('Say what to change')
 })
+
+const PICKER = {
+  plugin: 'ambient-scenes',
+  component: 'Pane',
+  requestId: 'scene-picker',
+  surface: 'terminal',
+  props: { title: 'Scenes', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 20 }, view: {} },
+} as const
+
+const UNDERLAY = {
+  plugin: 'ambient-scenes',
+  component: 'Underlay',
+  surface: 'terminal',
+  props: { columns: 60, rows: 20, isWorking: false, view: {} },
+} as const
+
+function paintedColors(cells: string): number[] {
+  const bytes = Uint8Array.from(atob(cells), c => c.charCodeAt(0))
+  const words = new Uint32Array(bytes.buffer)
+  const colors: number[] = []
+  for (let i = 0; i < words.length; i += 3) if (words[i] !== 0x20) colors.push(words[i + 1] ?? 0)
+  return colors
+}
+
+const channels = (c: number) => [(c >> 16) & 255, (c >> 8) & 255, c & 255]
+
+test('the overlay command sets black or white below 50% and is remembered', async ($, on) => {
+  const { store } = engine(on, [])
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  expect(await scene($, 'overlay')).toContain('Overlay off')
+  expect(await scene($, 'overlay black 30')).toContain('Overlay black at 30%')
+  expect(store.get('overlay')).toEqual({ color: 'black', opacity: 0.3 })
+  expect(await scene($, 'overlay white 0.2')).toContain('Overlay white at 20%')
+  expect(await scene($, 'overlay black 50')).toContain('below 50%')
+  expect(await scene($, 'overlay 0.5')).toContain('below 50%')
+  expect(await scene($, 'overlay purple')).toContain('Unknown overlay')
+  expect(await scene($, 'overlay off')).toContain('Overlay off')
+  expect(await scene($, 'overlay 25')).toContain('Overlay black at 25%')
+})
+
+test('the picker buttons switch the overlay and step opacity up to 45%', async ($, on) => {
+  const { store } = engine(on, [])
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount(PICKER)
+
+  await $.ui.press({ plugin: 'ambient-scenes', key: 'overlay:white', requestId: 'scene-picker' })
+  expect(store.get('overlay')).toEqual({ color: 'white', opacity: 0.2 })
+  for (let i = 0; i < 10; i++) await $.ui.press({ plugin: 'ambient-scenes', key: 'opacity:up', requestId: 'scene-picker' })
+  expect(store.get('overlay')).toEqual({ color: 'white', opacity: 0.45 })
+  await $.ui.press({ plugin: 'ambient-scenes', key: 'opacity:down', requestId: 'scene-picker' })
+  expect(store.get('overlay')).toEqual({ color: 'white', opacity: 0.4 })
+  await ui.unmount()
+})
+
+test('black darkens and white lightens every glyph the scene paints', async ($, on) => {
+  engine(on, [])
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await scene($, 'snow')
+
+  await scene($, 'overlay black 40')
+  let ui = await $.ui.mount(UNDERLAY)
+  let raster = await ui.find({ type: 'Raster' })
+  let colors = paintedColors(String((raster?.props as { cells?: string })?.cells ?? ''))
+  expect(colors.length).toBeGreaterThan(0)
+  for (const c of colors) for (const v of channels(c)) expect(v).toBeLessThanOrEqual(153)
+  await ui.unmount()
+
+  await scene($, 'overlay white 40')
+  ui = await $.ui.mount(UNDERLAY)
+  raster = await ui.find({ type: 'Raster' })
+  colors = paintedColors(String((raster?.props as { cells?: string })?.cells ?? ''))
+  expect(colors.length).toBeGreaterThan(0)
+  for (const c of colors) for (const v of channels(c)) expect(v).toBeGreaterThanOrEqual(102)
+  await ui.unmount()
+})
