@@ -7,12 +7,13 @@ It is a small **official-API mod** (one TypeScript file, no dependencies). It is
 ![Matrix rain falling behind a Claude Code session](docs/matrix.png)
 
 ```
-/scene                                    open the scene picker
+/scene                                    open the menu: scenes, edit, new scene, settings
 /scene sakura                             switch to a scene
 /scene neon cyberpunk thunderstorm        describe a vibe, Claude designs it
 /scene edit sakura slower, in pale blue   change a scene in words
 /scene rename neon-thunderstorm storm     rename one of yours
-/scene overlay black 30                   tone it down (black or white, 0 to 45%)
+/scene overlay 40                         black overlay: off, 20, 40, 60 or 80%
+/scene pause off                          keep animating while you type
 /scene off                                turn it off
 ```
 
@@ -77,33 +78,32 @@ Claude turns your words into a small recipe: the characters, a palette and one o
 
 `/scene edit <name> <change>` reworks a scene from your words and keeps everything you did not mention. Editing a built-in scene saves your version as a new scene, so the originals stay as they are. `/scene rename <old> <new>` renames one of your own scenes.
 
-### Tone it down with an overlay
+### Tone it down with a black overlay
 
-The picker has an **Overlay** row (Off, Black, White) and an **Opacity** row with `-` and `+`, in 5% steps from 0 to 45%. The same works as a command:
-
-```
-/scene overlay black 30
-/scene overlay white 0.2
-/scene overlay off
-```
-
-Black dims the animation and white softens it toward pale, as if a sheet of that colour lay over it. Terminal cells cannot be partly transparent, so the overlay is applied to the animation's own colours: your terminal background, wallpaper and text are never covered. Opacity stops below 50% so the scene always stays visible. Your setting is remembered.
+The menu's **Black overlay** setting cycles Off, 20, 40, 60 and 80% each time you press Enter on it. `/scene overlay 40` (or `off`) does the same from the prompt. It dims the animation as if a dark sheet lay over it: terminal cells cannot be partly transparent, so the overlay is applied to the animation's own colours and your terminal background, wallpaper and text are never covered. The setting is remembered.
 
 ### Choose the designer model
 
-Scenes are designed with **Sonnet** by default. `/scene model haiku` is faster and cheaper, `/scene model opus` takes more care, and `/scene model` on its own shows the current one. The choice is remembered.
+Scenes are designed with **Sonnet** by default. The menu's **Designer model** setting cycles Haiku (faster and cheaper), Sonnet and Opus (takes more care); `/scene model haiku|sonnet|opus` does the same from the prompt. The choice is remembered.
 
 Each design or edit is one short model call, which counts toward your session's usage like any other request.
 
-## The picker
+## The menu
 
-`/scene` on its own opens a list of every scene. Use the arrows to move (each scene previews as you go), Enter to choose, and Esc to cancel and go back to the scene you had. Your choice is remembered for the next session.
+`/scene` on its own opens one menu with everything in it, so you never need to remember a command:
 
-![The scene picker, with the current scene still animating behind it](docs/picker.png)
+- **Scenes**: every scene, yours included. Arrow through them to preview each live; Enter makes it your scene.
+- **The scene you are on**: **Edit** takes a change in words (a built-in is saved as your own copy), **Rename** gives one of your scenes a new name, and **Delete** removes one of yours after a second press.
+- **New scene**: type a vibe and press Enter, and Claude designs it.
+- **Settings**: **Black overlay** (Off, 20, 40, 60, 80%), **Pause while typing** (On or Off) and **Designer model** (Haiku, Sonnet, Opus).
+
+Esc closes the menu. Everything is remembered for the next session, and every action also has a `/scene ...` command.
+
+![The scene menu, with the current scene still animating behind it](docs/picker.png)
 
 ## How it works
 
-Claude Code's fullscreen layout has an **underlay**: a layer drawn under the whole window that shows only in cells the interface leaves blank. Text, borders, the prompt box and the cursor always stay on top, and the layer hides itself while a dialog or permission prompt is open. This mod paints that layer with a cell raster about 9 times a second, and pauses while you type in the prompt so the animation never competes with your keystrokes.
+Claude Code's fullscreen layout has an **underlay**: a layer drawn under the whole window that shows only in cells the interface leaves blank. Text, borders, the prompt box and the cursor always stay on top, and the layer hides itself while a dialog or permission prompt is open. This mod paints that layer with a cell raster about 9 times a second, and by default pauses while you type in the prompt so the animation never competes with your keystrokes (the menu's **Pause while typing** setting, or `/scene pause off`, keeps it moving).
 
 Built-in limits keep every scene light, whatever a design asks for: about 9 frames a second, density at most 0.5, speed at most 0.7, at most 120 particles, rain in at most a third of the columns with trails of up to 20 rows, and no more than 8% of the window (never over 1200 cells) painted in any frame.
 
