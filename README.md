@@ -103,7 +103,9 @@ Each design or edit is one short model call, which counts toward your session's 
 
 ## How it works
 
-Claude Code's fullscreen layout has an **underlay**: a layer drawn under the whole window that shows only in cells the interface leaves blank. Text, borders, the prompt box and the cursor always stay on top, and the layer hides itself while a dialog or permission prompt is open. This mod paints that layer with a cell raster about 12 times a second.
+Claude Code's fullscreen layout has an **underlay**: a layer drawn under the whole window that shows only in cells the interface leaves blank. Text, borders, the prompt box and the cursor always stay on top, and the layer hides itself while a dialog or permission prompt is open. This mod paints that layer with a cell raster about 9 times a second, and pauses while you type in the prompt so the animation never competes with your keystrokes.
+
+Built-in limits keep every scene light, whatever a design asks for: about 9 frames a second, density at most 0.5, speed at most 0.7, at most 120 particles, rain in at most a third of the columns with trails of up to 20 rows, and no more than 8% of the window (never over 1200 cells) painted in any frame.
 
 Safety:
 
