@@ -95,7 +95,7 @@ Each design or edit is one short model call, which counts toward your session's 
 - **Scenes**: every scene, yours included. Arrow through them to preview each live; Enter makes it your active scene (marked ●). Moving on to the rest of the menu returns the background to the active scene.
 - **Active scene**: **Edit** takes a change in words (a built-in is saved as your own copy), **Rename** gives one of your scenes a new name, and **Delete** removes one of yours after a second press.
 - **New scene**: type a vibe and press Enter, and Claude designs it.
-- **Settings**: **Black overlay** (Off, 20, 40, 60, 80%), **Pause while typing** (On or Off) and **Designer model** (Haiku, Sonnet, Opus).
+- **Settings**: **Black overlay** (Off, 20, 40, 60, 80%), **Pause while typing** (On or Off), **Designer model** (Haiku, Sonnet, Opus) and **Advanced**, which shows the performance limits.
 
 Esc closes the menu. Everything is remembered for the next session, and every action also has a `/scene ...` command.
 
@@ -105,7 +105,11 @@ Esc closes the menu. Everything is remembered for the next session, and every ac
 
 Claude Code's fullscreen layout has an **underlay**: a layer drawn under the whole window that shows only in cells the interface leaves blank. Text, borders, the prompt box and the cursor always stay on top, and the layer hides itself while a dialog or permission prompt is open. This mod paints that layer with a cell raster about 9 times a second, and by default pauses while you type in the prompt so the animation never competes with your keystrokes (the menu's **Pause while typing** setting, or `/scene pause off`, keeps it moving).
 
-Built-in limits keep every scene light, whatever a design asks for: about 9 frames a second, density at most 0.5, speed at most 0.7, at most 120 particles, rain in at most a third of the columns with trails of up to 20 rows, and no more than 8% of the window (never over 1200 cells) painted in any frame.
+Default limits keep every scene light, whatever a design asks for: about 9 frames a second, density at most 0.5, speed at most 0.7, at most 120 particles, rain in at most a third of the columns with trails of up to 20 rows, and no more than 8% of the window (never over 1200 cells) painted in any frame.
+
+You can change them in the menu under **Settings > Advanced**: frame rate (6, 9, 12, 15 fps), density limit (0.3, 0.5, 0.75, 1), speed limit (0.5, 0.7, 0.85, 1) and painted cells (4, 8, 12, 16% of the window), plus **Reset to defaults**. `/scene perf` shows the current limits and `/scene perf reset` restores them.
+
+> **Warning:** raising any limit above its default makes Terminal redraw more of the window every second, which can make typing, scrolling and other apps lag, most in Terminal.app, on battery, or with several Claude windows animating at once. With the old 12 fps full-window matrix we measured Terminal.app at about 53% CPU. Keep **Pause while typing** on, and reset to the defaults if input feels slow.
 
 Safety:
 
