@@ -110,56 +110,97 @@ function paintedColors(cells: string): number[] {
 
 const channels = (c: number) => [(c >> 16) & 255, (c >> 8) & 255, c & 255]
 
-test('the overlay command sets black or white below 50% and is remembered', async ($, on) => {
+const settle = async () => {
+  for (let i = 0; i < 20; i++) await Promise.resolve()
+}
+
+const press = ($: Engine, key: string) => $.ui.press({ plugin: 'ambient-scenes', key, requestId: 'scene-picker' })
+
+test('the black overlay goes in steps up to 80% and old settings carry over', async ($, on) => {
   const { store } = engine(on, [])
+  store.set('overlay', { color: 'white', opacity: 0.45 })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
-  expect(await scene($, 'overlay')).toContain('Overlay off')
-  expect(await scene($, 'overlay black 30')).toContain('Overlay black at 30%')
-  expect(store.get('overlay')).toEqual({ color: 'black', opacity: 0.3 })
-  expect(await scene($, 'overlay white 0.2')).toContain('Overlay white at 20%')
-  expect(await scene($, 'overlay black 50')).toContain('below 50%')
-  expect(await scene($, 'overlay 0.5')).toContain('below 50%')
-  expect(await scene($, 'overlay purple')).toContain('Unknown overlay')
-  expect(await scene($, 'overlay off')).toContain('Overlay off')
-  expect(await scene($, 'overlay 25')).toContain('Overlay black at 25%')
+  expect(await scene($, 'overlay')).toContain('Black overlay 40%')
+  expect(await scene($, 'overlay 80')).toContain('Black overlay 80%')
+  expect(store.get('dim')).toBe(0.8)
+  expect(await scene($, 'overlay black 20')).toContain('Black overlay 20%')
+  expect(await scene($, 'overlay 0.6')).toContain('Black overlay 60%')
+  expect(await scene($, 'overlay 45')).toContain('steps')
+  expect(await scene($, 'overlay 100')).toContain('steps')
+  expect(await scene($, 'overlay white 40')).toContain('Only a black overlay')
+  expect(await scene($, 'overlay off')).toContain('Black overlay off')
+  expect(store.get('dim')).toBe(0)
 })
 
-test('the picker buttons switch the overlay and step opacity up to 45%', async ($, on) => {
+test('the menu cycles the overlay, toggles the typing pause and cycles the model', async ($, on) => {
   const { store } = engine(on, [])
   on('ui.open', () => ({ value: { isPlaced: true } }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount(PICKER)
 
-  await $.ui.press({ plugin: 'ambient-scenes', key: 'overlay:white', requestId: 'scene-picker' })
-  expect(store.get('overlay')).toEqual({ color: 'white', opacity: 0.2 })
-  for (let i = 0; i < 10; i++) await $.ui.press({ plugin: 'ambient-scenes', key: 'opacity:up', requestId: 'scene-picker' })
-  expect(store.get('overlay')).toEqual({ color: 'white', opacity: 0.45 })
-  await $.ui.press({ plugin: 'ambient-scenes', key: 'opacity:down', requestId: 'scene-picker' })
-  expect(store.get('overlay')).toEqual({ color: 'white', opacity: 0.4 })
+  const seen: unknown[] = []
+  for (let i = 0; i < 5; i++) {
+    await press($, 'dim:cycle')
+    seen.push(store.get('dim'))
+  }
+  expect(seen).toEqual([0.2, 0.4, 0.6, 0.8, 0])
+
+  await press($, 'pause:toggle')
+  expect(store.get('pauseOnType')).toBe(false)
+  expect(await scene($, 'pause')).toContain('off')
+  await press($, 'pause:toggle')
+  expect(store.get('pauseOnType')).toBe(true)
+
+  await press($, 'model:cycle')
+  expect(store.get('model')).toBe('opus')
+  await press($, 'model:cycle')
+  expect(store.get('model')).toBe('haiku')
   await ui.unmount()
 })
 
-test('black darkens and white lightens every glyph the scene paints', async ($, on) => {
+test('the menu creates, renames and deletes scenes without typing commands', async ($, on) => {
+  const { store } = engine(on, [FIREFLIES])
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  let ui = await $.ui.mount(PICKER)
+
+  await $.ui.input({ plugin: 'ambient-scenes', key: 'vibe:0', text: 'fireflies over a pond' })
+  await settle()
+  expect((store.get('custom') as { name: string }[]).map(r => r.name)).toEqual(['fireflies'])
+  expect(store.get('scene')).toBe('fireflies')
+  await ui.unmount()
+
+  ui = await $.ui.mount(PICKER)
+  await $.ui.input({ plugin: 'ambient-scenes', key: 'rename:1', text: 'pond lights' })
+  await settle()
+  expect((store.get('custom') as { name: string }[]).map(r => r.name)).toEqual(['pond-lights'])
+  await ui.unmount()
+
+  ui = await $.ui.mount(PICKER)
+  await press($, 'delete')
+  expect((store.get('custom') as { name: string }[]).length).toBe(1)
+  await press($, 'delete')
+  await settle()
+  expect((store.get('custom') as { name: string }[]).length).toBe(0)
+  expect(store.get('scene')).toBe('embers')
+  await ui.unmount()
+})
+
+test('a black overlay darkens every glyph the scene paints, up to 80%', async ($, on) => {
   engine(on, [])
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await scene($, 'snow')
 
-  await scene($, 'overlay black 40')
-  let ui = await $.ui.mount(UNDERLAY)
-  let raster = await ui.find({ type: 'Raster' })
-  let colors = paintedColors(String((raster?.props as { cells?: string })?.cells ?? ''))
-  expect(colors.length).toBeGreaterThan(0)
-  for (const c of colors) for (const v of channels(c)) expect(v).toBeLessThanOrEqual(153)
-  await ui.unmount()
-
-  await scene($, 'overlay white 40')
-  ui = await $.ui.mount(UNDERLAY)
-  raster = await ui.find({ type: 'Raster' })
-  colors = paintedColors(String((raster?.props as { cells?: string })?.cells ?? ''))
-  expect(colors.length).toBeGreaterThan(0)
-  for (const c of colors) for (const v of channels(c)) expect(v).toBeGreaterThanOrEqual(102)
-  await ui.unmount()
+  for (const [level, ceiling] of [[40, 153], [80, 51]] as const) {
+    await scene($, `overlay ${level}`)
+    const ui = await $.ui.mount(UNDERLAY)
+    const raster = await ui.find({ type: 'Raster' })
+    const colors = paintedColors(String((raster?.props as { cells?: string })?.cells ?? ''))
+    expect(colors.length).toBeGreaterThan(0)
+    for (const c of colors) for (const v of channels(c)) expect(v).toBeLessThanOrEqual(ceiling)
+    await ui.unmount()
+  }
 })
 
 test('typing in the prompt passes through untouched', async ($, on) => {

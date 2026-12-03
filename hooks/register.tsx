@@ -1,7 +1,6 @@
 import type { EngineInterface, Register } from 'claude-code'
 
 type Motion = 'rain' | 'fall' | 'rise' | 'drift' | 'twinkle'
-type Overlay = 'off' | 'black' | 'white'
 type Recipe = {
   name: string
   about: string
@@ -21,10 +20,7 @@ const OFF = 'off'
 const DEFAULT_SCENE = 'embers'
 const MODELS = ['haiku', 'sonnet', 'opus']
 const DEFAULT_MODEL = 'sonnet'
-const OVERLAYS: Overlay[] = ['off', 'black', 'white']
-const OPACITY_STEP = 0.05
-const MAX_OPACITY = 0.45
-const DEFAULT_OPACITY = 0.2
+const DIM_STEPS = [0, 0.2, 0.4, 0.6, 0.8]
 const PICKER = 'scene-picker'
 const SITE = 'site:underlay'
 const RASTER_KEY = 'scene'
@@ -76,8 +72,12 @@ It sits behind text, so keep it subtle: density mostly under 0.6, colors that re
 
 let chosen = DEFAULT_SCENE
 let designModel = DEFAULT_MODEL
-let overlay: Overlay = 'off'
-let opacity = DEFAULT_OPACITY
+let dim = 0
+let pauseOnType = true
+let notice = ''
+let busy = ''
+let armedDelete = ''
+let rev = 0
 let preview: string | undefined
 let custom: Recipe[] = []
 let columns = 0
@@ -105,13 +105,12 @@ function scale(color: number, f: number): number {
   return (Math.round(((color >> 16) & 255) * k) << 16) | (Math.round(((color >> 8) & 255) * k) << 8) | Math.round((color & 255) * k)
 }
 
-const toOpacity = (n: number) => clamp(Math.round(Math.round(n / OPACITY_STEP) * OPACITY_STEP * 100) / 100, 0, MAX_OPACITY)
+const nearestStep = (n: number) => DIM_STEPS.reduce((a, b) => (Math.abs(b - n) < Math.abs(a - n) ? b : a))
+const percent = (n: number) => `${Math.round(n * 100)}%`
+const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
 function tint(color: number): number {
-  if (overlay === 'off' || opacity <= 0) return color
-  const target = overlay === 'black' ? 0 : 255
-  const mix = (c: number) => Math.round(c * (1 - opacity) + target * opacity)
-  return (mix((color >> 16) & 255) << 16) | (mix((color >> 8) & 255) << 8) | mix(color & 255)
+  return dim > 0 ? scale(color, 1 - dim) : color
 }
 
 function newStream(r: Recipe, fromTop: boolean): Stream {
@@ -386,41 +385,66 @@ async function rename($: EngineInterface, from: string, to: string): Promise<str
   return `Renamed "${from}" to "${next}".`
 }
 
-async function setOverlay($: EngineInterface, color: Overlay | undefined, level: number | undefined) {
-  if (color) overlay = color
-  if (level !== undefined) {
-    opacity = toOpacity(level)
-    if (!color && overlay === 'off') overlay = 'black'
-  }
-  await $.store.set('overlay', { color: overlay, opacity })
+async function setDim($: EngineInterface, level: number): Promise<string> {
+  dim = nearestStep(clamp(level, 0, 0.8))
+  await $.store.set('dim', dim)
   $.ui.invalidate('ui.render')
+  return dim > 0 ? `Black overlay ${percent(dim)}.` : 'Black overlay off.'
 }
 
-const describeOverlay = () => (overlay === 'off' ? 'Overlay off' : `Overlay ${overlay} at ${Math.round(opacity * 100)}%`)
-
-function parseOpacity(text: string): number | string {
-  const value = Number(text.replace(/%$/, ''))
-  if (!Number.isFinite(value) || value < 0) return `"${text}" is not an opacity. Use 0 to 45, for example 30 or 0.3.`
-  const level = text.endsWith('%') || value > 1 ? value / 100 : value
-  if (level >= 0.5) return `Opacity must stay below 50% so the scene still shows; the most is ${Math.round(MAX_OPACITY * 100)}%.`
-  return level
-}
+const cycleDim = ($: EngineInterface) => setDim($, DIM_STEPS[(DIM_STEPS.indexOf(dim) + 1) % DIM_STEPS.length] ?? 0)
 
 async function overlayCommand($: EngineInterface, first: string | undefined, second: string | undefined): Promise<string> {
-  if (!first) return `${describeOverlay()}. /scene overlay black|white [0-45] or /scene overlay off.`
+  const usage = '/scene overlay 0|20|40|60|80 or /scene overlay off'
+  if (!first) return `Black overlay ${dim > 0 ? percent(dim) : 'off'}. ${usage}.`
   const word = first.toLowerCase()
-  const color = OVERLAYS.includes(word as Overlay) ? (word as Overlay) : undefined
-  const levelText = color ? second : first
-  if (!color && (second || !/^[\d.]+%?$/.test(first))) return `Unknown overlay "${first}". Use black, white or off.`
-  let level: number | undefined
-  if (levelText) {
-    const parsed = parseOpacity(levelText)
-    if (typeof parsed === 'string') return parsed
-    level = parsed
-  }
-  await setOverlay($, color, level)
-  return `${describeOverlay()}.`
+  if (word === 'white') return `Only a black overlay is available. ${usage}.`
+  const value = word === 'black' ? second : second ? undefined : word
+  if (value === undefined) return `Use ${usage}.`
+  const cleaned = value.toLowerCase().replace(/%$/, '')
+  const n = cleaned === 'off' ? 0 : Number(cleaned)
+  const level = n > 1 ? n / 100 : n
+  if (!Number.isFinite(level) || !DIM_STEPS.some(step => Math.abs(step - level) < 1e-9)) return `The overlay goes in steps: 0, 20, 40, 60 or 80. ${usage}.`
+  return setDim($, level)
 }
+
+async function setPause($: EngineInterface, on: boolean): Promise<string> {
+  pauseOnType = on
+  await $.store.set('pauseOnType', on)
+  $.ui.invalidate('ui.render')
+  return `Pause while typing ${on ? 'on' : 'off'}.`
+}
+
+async function pauseCommand($: EngineInterface, value: string | undefined): Promise<string> {
+  if (!value) return `Pause while typing is ${pauseOnType ? 'on' : 'off'}. /scene pause on|off.`
+  const word = value.toLowerCase()
+  if (word !== 'on' && word !== 'off') return 'Use /scene pause on or /scene pause off.'
+  return setPause($, word === 'on')
+}
+
+async function remove($: EngineInterface, name: string): Promise<string> {
+  if (isBuiltIn(name)) return `"${name}" is built in and can't be deleted.`
+  if (!custom.some(r => r.name === name)) return `No scene named "${name}".`
+  await save($, custom.filter(r => r.name !== name))
+  if (preview === name) preview = undefined
+  if (chosen === name) await choose($, DEFAULT_SCENE)
+  else $.ui.invalidate('ui.render')
+  return `Deleted scene "${name}".`
+}
+
+async function act($: EngineInterface, label: string, work: () => Promise<string>) {
+  busy = label
+  notice = ''
+  $.ui.invalidate('ui.render')
+  try {
+    notice = await work()
+  } finally {
+    busy = ''
+    $.ui.invalidate('ui.render')
+  }
+}
+
+const cycleModel = ($: EngineInterface) => setModel($, MODELS[(MODELS.indexOf(designModel) + 1) % MODELS.length])
 
 async function setModel($: EngineInterface, wanted: string | undefined): Promise<string> {
   if (!wanted) return `Scenes are designed with ${designModel}. /scene model ${MODELS.join(' | ')} switches it.`
@@ -428,6 +452,7 @@ async function setModel($: EngineInterface, wanted: string | undefined): Promise
   if (!MODELS.includes(model)) return `Unknown model "${wanted}". Use one of: ${MODELS.join(', ')}.`
   designModel = model
   await $.store.set('model', model)
+  $.ui.invalidate('ui.render')
   return `Scenes will be designed with ${model}.`
 }
 
@@ -442,12 +467,17 @@ export const register: Register = on => {
       taken.add(recipe.name)
       custom.push(recipe)
     }
-    const savedOverlay = await $.store.get('overlay')
-    if (savedOverlay && typeof savedOverlay === 'object') {
-      const { color, opacity: level } = savedOverlay as { color?: unknown; opacity?: unknown }
-      if (OVERLAYS.includes(color as Overlay)) overlay = color as Overlay
-      if (typeof level === 'number') opacity = toOpacity(level)
+    const savedDim = await $.store.get('dim')
+    if (typeof savedDim === 'number') dim = nearestStep(clamp(savedDim, 0, 0.8))
+    else {
+      const legacy = await $.store.get('overlay')
+      if (legacy && typeof legacy === 'object') {
+        const { color, opacity } = legacy as { color?: unknown; opacity?: unknown }
+        if ((color === 'black' || color === 'white') && typeof opacity === 'number') dim = nearestStep(opacity)
+      }
     }
+    const savedPause = await $.store.get('pauseOnType')
+    if (typeof savedPause === 'boolean') pauseOnType = savedPause
     const savedModel = await $.store.get('model')
     if (typeof savedModel === 'string' && MODELS.includes(savedModel)) designModel = savedModel
     const saved = await $.store.get('scene')
@@ -457,12 +487,12 @@ export const register: Register = on => {
 
     await $.command.register({
       name: 'scene',
-      description: 'Animated background: /scene opens the picker; /scene <name|off>; /scene <vibe> makes one; /scene edit|rename|delete|model|overlay',
+      description: 'Animated background: /scene opens the menu (scenes, edit, new, settings); /scene <name|off|vibe> and edit|rename|delete|model|overlay|pause',
     })
     $.clock.every(TICK_MS, async () => {
       const r = activeRecipe()
       if (!r || columns === 0) return
-      if (Date.now() - lastEdit < TYPING_PAUSE_MS) return
+      if (pauseOnType && Date.now() - lastEdit < TYPING_PAUSE_MS) return
       if (builtFor !== `${r.name}:${columns}x${rows}`) {
         $.ui.invalidate('ui.render')
         return
@@ -484,8 +514,8 @@ export const register: Register = on => {
     const lower = arg.toLowerCase()
 
     if (!arg) {
-      const opened = await $.ui.open({ id: PICKER, title: 'Scenes', focus: true, closeOnEscape: true, rows: Math.min(all().length + 7, 20) })
-      return { text: opened.isPlaced ? 'Scene picker open: arrows preview, Enter chooses, Esc cancels.' : 'The scene picker could not open here.' }
+      const opened = await $.ui.open({ id: PICKER, title: 'Scenes', focus: true, closeOnEscape: true, rows: Math.min(all().length + 24, 42) })
+      return { text: opened.isPlaced ? 'Scene menu open: arrows move and preview, Enter chooses or changes, Esc closes.' : 'The scene picker could not open here.' }
     }
 
     if (lower === OFF || find(lower)) {
@@ -495,6 +525,9 @@ export const register: Register = on => {
 
     const overlayCommandMatch = /^overlay(?:\s+(\S+))?(?:\s+(\S+))?$/i.exec(arg)
     if (overlayCommandMatch) return { text: await overlayCommand($, overlayCommandMatch[1], overlayCommandMatch[2]) }
+
+    const pauseMatch = /^pause(?:\s+(\S+))?$/i.exec(arg)
+    if (pauseMatch) return { text: await pauseCommand($, pauseMatch[1]) }
 
     const modelCommand = /^model(?:\s+(\S+))?$/i.exec(arg)
     if (modelCommand) return { text: await setModel($, modelCommand[1]) }
@@ -514,70 +547,128 @@ export const register: Register = on => {
     }
 
     const removal = /^(delete|remove|rm)\s+(\S+)$/.exec(lower)
-    if (removal?.[2]) {
-      const name = removal[2]
-      if (isBuiltIn(name)) return { text: `"${name}" is built in and can't be deleted.` }
-      if (!custom.some(r => r.name === name)) return { text: `No scene named "${name}".` }
-      await save($, custom.filter(r => r.name !== name))
-      if (chosen === name) await choose($, DEFAULT_SCENE)
-      else $.ui.invalidate('ui.render')
-      return { text: `Deleted scene "${name}".` }
-    }
+    if (removal?.[2]) return { text: await remove($, removal[2]) }
 
     return { text: await create($, arg) }
   })
 
   on('ui.render', { component: 'Pane', requestId: PICKER }, async ($, e) => {
-    const { Box, Text, Button } = $.ui.resolve(e)
+    const { Box, Text, Button, Input } = $.ui.resolve(e)
     const items = [...all().map(r => ({ name: r.name, about: r.about })), { name: OFF, about: 'No background' }]
+    const target = activeName()
+    const isScene = target !== OFF && find(target) !== undefined
+    const own = isScene && !isBuiltIn(target)
+    const submit = (label: string, work: (value: string) => Promise<string>) => (value: string) => {
+      const text = value.trim()
+      if (!text) return
+      rev++
+      void act($, label, () => work(text))
+    }
 
     return (
       <Box flexDirection="column">
+        <Text bold>Scenes</Text>
         {items.map(item => (
-          <Button key={`pick:${item.name}`} autoFocus={item.name === chosen ? true : undefined} onPress={() => choose($, item.name).then(() => $.ui.close({ id: PICKER }))}>
+          <Button key={`pick:${item.name}`} autoFocus={item.name === chosen ? true : undefined} onPress={() => choose($, item.name)}>
             {item.name === chosen ? '● ' : '  '}
             {item.name} <Text dimColor>{item.about}</Text>
           </Button>
         ))}
+        <Text>{' '}</Text>
+        {isScene ? (
+          <Box flexDirection="column">
+            <Text bold>{target}</Text>
+            <Input
+              key={`edit:${rev}`}
+              label="Edit     "
+              placeholder={own ? 'describe a change, e.g. slower and in blue' : 'describe a change (saves your own copy)'}
+              submitLabel="edit"
+              onSubmit={submit(`Editing ${target} with ${designModel}...`, value => edit($, target, value))}
+            />
+            {own ? (
+              <Input key={`rename:${rev}`} label="Rename   " placeholder="new name" submitLabel="rename" onSubmit={submit('Renaming...', value => rename($, target, value))} />
+            ) : null}
+            {own ? (
+              <Button
+                key="delete"
+                onPress={() => {
+                  if (armedDelete !== target) {
+                    armedDelete = target
+                    notice = `Press Delete again to remove "${target}".`
+                    $.ui.invalidate('ui.render')
+                    return
+                  }
+                  armedDelete = ''
+                  void act($, 'Deleting...', () => remove($, target))
+                }}
+              >
+                {armedDelete === target ? `Press again to delete ${target}` : 'Delete'}
+              </Button>
+            ) : null}
+          </Box>
+        ) : (
+          <Text dimColor>Arrow onto a scene to edit, rename or delete it.</Text>
+        )}
+        <Text>{' '}</Text>
+        <Text bold>New scene</Text>
+        <Input
+          key={`vibe:${rev}`}
+          label="Vibe     "
+          placeholder="describe a vibe, e.g. fireflies over a pond"
+          submitLabel="create"
+          onSubmit={submit(`Designing with ${designModel}...`, value => create($, value))}
+        />
+        <Text>{' '}</Text>
+        <Text bold>Settings</Text>
         <Box flexDirection="row">
-          <Text>{'Overlay  '}</Text>
-          {OVERLAYS.map(o => (
-            <Button key={`overlay:${o}`} onPress={() => setOverlay($, o, undefined)}>
-              {o === overlay ? '● ' : ''}
-              {o === 'off' ? 'Off' : o === 'black' ? 'Black' : 'White'}
-            </Button>
-          ))}
+          <Text>{'Black overlay       '}</Text>
+          <Button key="dim:cycle" onPress={() => act($, '', () => cycleDim($))}>
+            {dim > 0 ? percent(dim) : 'Off'}
+          </Button>
+          <Text dimColor>{'  Off / 20 / 40 / 60 / 80%'}</Text>
         </Box>
         <Box flexDirection="row">
-          <Text>{'Opacity  '}</Text>
-          <Button key="opacity:down" onPress={() => setOverlay($, undefined, opacity - OPACITY_STEP)}>
-            -
+          <Text>{'Pause while typing  '}</Text>
+          <Button key="pause:toggle" onPress={() => act($, '', () => setPause($, !pauseOnType))}>
+            {pauseOnType ? 'On' : 'Off'}
           </Button>
-          <Text>{` ${Math.round(opacity * 100)}% `}</Text>
-          <Button key="opacity:up" onPress={() => setOverlay($, undefined, opacity + OPACITY_STEP)}>
-            +
-          </Button>
-          <Text dimColor>{overlay === 'off' ? '  (overlay off)' : `  max ${Math.round(MAX_OPACITY * 100)}%`}</Text>
         </Box>
-        <Text dimColor>{'↑↓ preview · Enter choose · Esc cancel · /scene edit|rename|delete <name>'}</Text>
+        <Box flexDirection="row">
+          <Text>{'Designer model      '}</Text>
+          <Button key="model:cycle" onPress={() => act($, '', () => cycleModel($))}>
+            {capitalize(designModel)}
+          </Button>
+          <Text dimColor>{'  Haiku / Sonnet / Opus'}</Text>
+        </Box>
+        <Text>{' '}</Text>
+        {busy ? <Text>{busy}</Text> : notice ? <Text dimColor>{notice}</Text> : null}
+        <Text dimColor>{'↑↓ move and preview · Enter choose or change · Esc close'}</Text>
       </Box>
     )
   })
 
   on('ui.focus', async ($, e, next) => {
     const result = await next(e)
-    if (e.requestId === PICKER && e.element?.startsWith('pick:')) {
-      preview = e.element.slice('pick:'.length)
-      restart()
-      $.ui.invalidate('ui.render')
+    if (e.requestId === PICKER && e.element) {
+      if (e.element.startsWith('pick:')) {
+        const name = e.element.slice('pick:'.length)
+        if (name !== preview) {
+          preview = name
+          armedDelete = ''
+          restart()
+          $.ui.invalidate('ui.render')
+        }
+      }
       void $.ui.scroll({ in: PICKER, to: { key: e.element } }).catch(() => undefined)
     }
     return result
   }).catch(($, e, next) => next(e))
 
   on('ui.close', async ($, e, next) => {
-    if (e.id === PICKER && preview !== undefined) {
+    if (e.id === PICKER) {
       preview = undefined
+      armedDelete = ''
+      notice = ''
       restart()
       $.ui.invalidate('ui.render')
     }
